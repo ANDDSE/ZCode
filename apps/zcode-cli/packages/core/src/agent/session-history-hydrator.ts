@@ -57,6 +57,7 @@ import {
   INTERRUPT_MARKER_SOURCE,
   OUTPUT_TOKEN_CONTINUATION_SOURCE,
   isKnownSystemReminderSource,
+  parseRuntimeContextSnapshotMetadata,
   legacySyntheticRuntimeMetadata,
   realUserRuntimeMetadata,
   buildUserMessageEntries,
@@ -828,6 +829,10 @@ function runtimeMessageMetadataFromPartMetadata(
   }
   if (source === "todo_reminder") {
     return todoReminderRuntimeMetadata();
+  }
+  if (source === "runtime_context") {
+    const snapshot = parseRuntimeContextSnapshotMetadata(runtimeMessage.runtimeContextSnapshot);
+    return { source, ...(snapshot ? { runtimeContextSnapshot: snapshot } : {}) };
   }
   if (isKnownSystemReminderSource(source)) {
     return systemReminderRuntimeMetadata(source);

@@ -13,6 +13,7 @@ import {
 const EXPECTED_SOURCES = [
   "context_prefix",
   "session_context",
+  "runtime_context",
   "environment",
   "model",
   "output_style_instructions",
@@ -69,6 +70,7 @@ describe("system reminder source descriptors", () => {
     expect(SYSTEM_REMINDER_PERSISTED_SOURCES).toEqual([
       "context_prefix",
       "session_context",
+      "runtime_context",
       "environment",
       "model",
       "output_style_instructions",
@@ -173,6 +175,7 @@ describe("system reminder source descriptors", () => {
       "gen_ui_state",
       "context_prefix",
       "session_context",
+      "runtime_context",
       "conversation_fork",
       "selection_side_chat",
       "target_continuation",

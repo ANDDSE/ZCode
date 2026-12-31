@@ -22,6 +22,7 @@ import {
 import {
   systemReminderAttachmentEntry,
   type RuntimeAttachmentEntry,
+  type RuntimeContextSection,
 } from "../../agent/message-history.js";
 import {
   buildDateChangeReminderBody,
@@ -47,6 +48,7 @@ import { promptSnapshotFor } from "../helpers/prompt-snapshot.js";
 import { resolveGenUiOutputDirectory } from "../helpers/gen-ui-output.js";
 import { collectSkillsListingAttachment } from "../../skills/listing.js";
 import { currentSkillCatalog } from "./context.js";
+import { buildRuntimeContextAnnouncement } from "../helpers/runtime-context.js";
 
 export function rebuildContextPrefix(
   runtime: AgentRuntimeInternal,
@@ -383,12 +385,52 @@ export async function appendRequestAnnouncements(
     traceContext,
     signal,
   );
+  const runtimeContext = await readCurrentRuntimeContext(
+    runtime,
+    state.entries,
+    traceContext,
+    signal,
+  );
+  throwIfTurnAborted(signal);
   await persistAnnouncements(
     runtime,
     state,
-    buildRequestAnnouncements(runtime, state.entries, sessionContext),
+    [...buildRequestAnnouncements(runtime, state.entries, sessionContext), ...runtimeContext],
     traceContext,
   );
+}
+
+/**
+ * 每次模型请求前向 Host/provider 读当前运行时上下文，并与活动历史里的最后一份快照比较。
+ * null 与读取异常都只跳过本次，不当作清空；每次请求只读一次，不缓存。
+ */
+async function readCurrentRuntimeContext(
+  runtime: AgentRuntimeInternal,
+  entries: readonly RuntimeMessageEntry[],
+  traceContext: TraceContext,
+  signal?: AbortSignal,
+): Promise<RuntimeAttachmentEntry[]> {
+  const read = runtime.readRuntimeContext;
+  if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return [];
+  try {
+    const sections: readonly RuntimeContextSection[] | null = await read({
+      sessionId: runtime.sessionId,
+      signal,
+      traceContext,
+    });
+    if (sections === null) return [];
+    const entry = buildRuntimeContextAnnouncement(entries, sections);
+    return entry ? [entry] : [];
+  } catch (error) {
+    // 与模型请求同量级：只记 debug，正文不进日志。取消仍由调用方的 throwIfTurnAborted 处理。
+    runtime.logger?.debug("Runtime context read skipped", {
+      ...traceContextToLogContext(traceContext),
+      event: "runtime_context.read_skipped",
+      module: "core.runtime",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
 }
 
 /**

@@ -1,0 +1,136 @@
+# ZCode CLI 原生运行时上下文（Runtime Context）设计 v2
+
+## 文档定位
+
+本文定义 ZCode CLI 中与 DSH `runtime-context` 等价的动态运行时上下文能力：provider 在每个模型请求前求值，核心按结构化 sections 比较，只在首次、变化、清空或保留历史中丢失快照时写入一条隐藏提醒。
+
+实现参考 DSH `dsh-agent-loop/src/runtime-context.ts` 与 `dsh-system-prompt` 的 context provider 语义，但资源所有者、协议和持久化使用 ZCode 自己的边界。
+
+## 目标
+
+1. 运行时上下文不是用户输入、不是系统提示词片段，而是一条独立、模型可见、界面隐藏的 user-role `<system-reminder>` 快照。
+2. 每个模型请求（含工具批次后的下一步、恢复重试、续写、压缩后首个请求、new-turn 通知首请求）在发请求前重新读取 provider 的当前 sections。
+3. 核心比较有序的 `{ name, text }` sections；相同不写，变化写完整新快照，清空写 cleared，从未有过且为空不写。
+4. 快照的“已保留状态”只从当前活动运行时历史推导；不维护额外的内存去重状态。提交成功才更新历史。
+5. 压缩（手动、自动、reactive）移除旧快照后自动重注完整快照；旧快照仍保留且内容相同则不重复。
+6. 冷恢复、fork、rewind、retry 后行为与热态一致。
+7. provider 读取失败、超时、Host/扩展不可用只跳过本次同步，不写 cleared，不阻塞模型请求。
+
+## 非目标
+
+- 不把运行时上下文塞进用户 prompt 或真实用户消息。
+- 不新增扩展 API 的 per-input `runtimeContext` 字段。DSH 的 provider 是会话级按步求值，不是某条用户消息的附属文本；用 provider 端口更接近其语义，也避免把上下文写进 V4 QueueItem。
+- 不允许 provider 改写用户原文、工具结果或系统提示词。
+- 不支持远程 workspace / Web / standalone CLI 的 provider：没有扩展宿主时 Host 返回 `null`，核心跳过，不报错。
+
+## 数据模型
+
+```ts
+interface RuntimeContextSection {
+  name: string; // 稳定、唯一、非空；例如 mood / memory / memory_vault / chat_scope
+  text: string; // 非空正文
+}
+
+interface RuntimeContextSnapshotMetadata {
+  version: 1;
+  sections: RuntimeContextSection[];
+}
+```
+
+- provider 每次返回**当前完整列表**，不是增量。
+- 顺序有意义：按 provider 返回顺序比较和渲染。
+- `[]` 是明确的“当前无上下文”，不等同于读取失败。
+- 核心忽略空 text 的 section；若规范化后为空数组，按空上下文处理。
+- 每个 provider 只返回一份快照；多个模块的 section 由 provider 汇总。
+
+## Provider 端口
+
+core 定义 Host 端口（结构在 `AgentRuntimeDeps`）：
+
+```ts
+readRuntimeContext?: (input: {
+  sessionId: SessionId;
+  signal?: AbortSignal;
+  traceContext: TraceContext;
+}) => Promise<readonly RuntimeContextSection[] | null>;
+```
+
+- `null`：Host 不支持 / 当前没有 provider / 无扩展宿主，本次不改变状态。
+- 正常数组：交给核心比较；`[]` 且上次存在快照时写 cleared。
+- reject / 超时：记 debug（只记耗时与 section 数，不记正文），本次跳过，不推进状态。
+- 每次模型请求前只读一次；不做跨请求缓存。必须传当前 turn 的 abort signal 以支持取消。
+
+只对主线程（`taskType === "main_turn"`）读取；子智能体、标题、摘要等旁路请求不读取。
+
+## 核心求值算法
+
+源码位置建议：`runtime/helpers/runtime-context.ts`（纯函数）与 `runtime/methods/context-refresh.ts` 的接入。
+
+1. 读取 provider 得 `sections`（`null`/异常 → 本次不产出 attachment）。
+2. 在 `state.turnRequestState.entries` 中从后往前找最后一条 `kind === "attachment"` 且 `metadata.source === "runtime_context"` 的记录，取其 `metadata.runtimeContextSnapshot` 作为 previous。
+3. `previous === undefined`（当前活动历史从未有过快照）：
+   - sections 为空 → 不写；
+   - sections 非空 → 写第一份，intro 为 `The following information describes your current session:`。
+4. 有 previous 且 `sections` 与 previous.sections 深相等 → 不写。
+5. 有 previous 且 sections 为空 → 写 cleared 正文 `Current runtime context: none. Earlier runtime-context snapshots no longer apply.`，metadata.sections 为空数组（使它成为后续的 previous）。
+6. 有 previous 且 sections 非空且不同 → 写完整新快照，intro 为 `The following information describes your current session. It replaces earlier versions of this context, including any retained in conversation summaries.`。
+7. 写入前转义正文里大小写/空白变体的 `</system-reminder>`，防止提前闭合外层提醒。正文不含 `<system-reminder>` 标签，由 ZCode 投影层统一包装。
+8. `persistAnnouncements` 先写库、成功后 `commitTurnRequestEntries` 进 live 历史。写库失败则不提交，下一次请求重新求值。
+9. 接入点为 `appendRequestAnnouncements`（turn-loop 在 compact 之后、`prepareRuntimeProviderRequest` 之前调用，且所有正常/重试/续写请求都经过）。
+
+## 持久化与可见性
+
+- 新增强制提醒 source `runtime_context`（`system-reminder/source.ts`）。
+- descriptor 使用 `channel: "history_continuity"`、`lifecycle: "resume_history"`、`isMeta: true`，并加入 `NON_MID_CONVERSATION_SYSTEM_SOURCES`，使 provider 投影保持 user-role 独立附件，不冒泡、不被 MCS 合并为 system 消息。
+- `systemReminderAttachmentEntry("runtime_context", body)` 上附 `metadata.runtimeContextSnapshot`；落库走现有 `persistRuntimeReminderMessage`：
+  - `role: "user"`, `synthetic: true`, `visibility: "model-only"`；
+  - `semantics: { origin: "agent_runtime", kind: "system_reminder", source: "runtime_context", uiVisibility: "hidden", providerVisibility: "visible", transcriptVisibility: "hidden" }`。
+- 不写顶层 `message.info.source`，避免旧 App 封闭枚举拒绝会话。
+- 冷恢复在 `session-history-hydrator.ts` 的 metadata 解析分支保留 `runtimeContextSnapshot`；解析失败按无 previous 处理（下一请求会发完整快照）。
+- `cloneRuntimeMessageMetadata` 深拷贝快照 sections，避免共享引用。
+
+## 生命周期
+
+- **压缩**：compact 替换活动历史后由下一次 `appendRequestAnnouncements` 扫描实际保留 entries。旧快照被摘要/删除 → 无 previous → 发完整快照；快照还在保留段且相同 → 不发。因此不需要 `restateContextAfterCompact` 特判。
+- **resume**：hydrate 恢复附件与 metadata；不恢复核心内存 tracker。下一请求基于真实历史比较。
+- **fork**：父会话快照随消息复制；子会话下一次请求按自己的 provider 结果比较，变化则写新快照。
+- **rewind**：cut 后活动历史不包含旧快照则下次重发；之前还有旧快照则以它为 previous。
+- **retry**：已提交快照留在历史，比较相同不重复；压缩删除或写库失败才会再写。
+- **防抖/合并**：每次模型请求前读取，不在用户输入时写，不用定时器。
+
+## 传输链路（原型 A1）
+
+CLI core → Host 反向请求 → 扩展宿主插件取值：
+
+```text
+AgentRuntime.readRuntimeContext
+  → bootstrap `createRuntimeContextReader`（仿 createReplyLanguageReader）
+  → context.requestClient("session/readRuntimeContext", { sessionId })
+  → ZCodeAgentService client.onRequest 分支
+  → options.resolveRuntimeContext({ sessionId })
+  → IExtensionsService.readRuntimeContext({ sessionId })
+  → Window Host 调用扩展命令（全局 id：<pluginId>/runtime-context）
+  → 扩展进程 main.mjs 调本机 QQ 桥读取当前 sections
+  → { sections: RuntimeContextSection[] | null }
+```
+
+- 新协议方法参数/结果 schema 加在 `shared/src/zcode-protocol/index.ts`，与 `session/readReplyLanguage` 同型：`{ sessionId }` → `{ sections: RuntimeContextSection[] | null }`。
+- CLI 侧读取超时约 2,000ms；Host/扩展 provider 内部超时应更短。读取失败原样 reject，由 core 跳过本次公告。
+- Host 侧 `resolveRuntimeContext` 只在桌面本机注入；远程/Web 未注入时回 `{ sections: null }`。插件未激活、未声明命令或执行失败时返回 `{ sections: null }`，不当作清空。
+- Window Host 返回的 sections 必须经共享 schema 校验（name 1–128 字符且唯一；text 非空，单段与总长度有上限）。不合法结果视为读取失败（`null`），不写任何东西。
+
+### 原型与后续
+
+- **A1（先打通）**：复用小谱扩展的命令 `runtime-context`（`ctx.commands.register`），Host 用现有 `executeCommand` 调用并通过新增的 `IExtensionsService.readRuntimeContext` 返回 JSON。命令会在扩展声明中可见，属私有集成可接受。
+- **A2（如后续产品化）**：在 extension-host 频道加专用 `readRuntimeContext` 与清单声明，避免可见命令并支持多 provider/授权；协议结果不变，core 不改。
+
+## 测试要求
+
+1. 首次非空发一份；相同 sections 不写；名称相同但 text 变化/顺序变化发完整新快照；空 sections 发 cleared；从未有过且为空不写。
+2. provider 返回 `null` / reject / 超时：不写、不清空、不推进状态；下一次成功仍按 previous 比较。
+3. 连续工具批次/模型请求：`runtime-context` 只在变化时追加；每次请求前均重新调用 provider（spy 次数）。
+4. 压缩（手动/自动/reactive）：快照被移除则重注；保留且相同不重复；摘要里旧版本会被新快照声明取代。
+5. resume / fork / rewind / retry：metadata 冷恢复与历史比较一致。
+6. 投影：provider 消息为 user-role `<system-reminder>`（经 MCS 也不能变成 system），DB 记录 `agent_runtime/system_reminder/uiVisibility:hidden`，不出现在真实用户消息流。
+7. 回归：`buildRuntimeContextAnnouncements` 纯预览保持同步无 provider 读取；其他公告（date/model/environment/style/language/instructions）不变。
+8. 端到端：扩展 `sessions.sendToSession` → 运行时每步读 provider → 实际发出请求包含快照；真实用户消息正文干净。

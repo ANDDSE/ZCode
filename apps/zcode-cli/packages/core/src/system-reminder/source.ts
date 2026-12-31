@@ -18,6 +18,7 @@ export type SystemReminderProviderVisibility = "provider_visible" | "provider_hi
 export const SYSTEM_REMINDER_PERSISTED_SOURCES = [
   "context_prefix",
   "session_context",
+  "runtime_context",
   "environment",
   "model",
   "output_style_instructions",
@@ -90,6 +91,7 @@ const NON_MID_CONVERSATION_SYSTEM_SOURCES = new Set<SystemReminderSource>([
   // Fork 和辅助对话边界必须位于新问题之前；走 MCS 会被移到问题之后，改变上下文顺序。
   "conversation_fork",
   "selection_side_chat",
+  "runtime_context",
   "target_continuation",
   "tool_result_warning",
   "goal_completion_verification",
@@ -129,6 +131,9 @@ const SYSTEM_REMINDER_DESCRIPTORS: Record<SystemReminderSource, DescriptorShape>
     "sr.bot_topic_context",
   ),
   context_prefix: descriptor("current_turn", "resume_history", true, "sr.context_prefix"),
+  // 原生运行时上下文：由 provider 按模型请求逐次求值，核心按结构化 sections 比较并按历史重注。
+  // user 侧独立提醒，不冒泡、不并入 MCS system，保持 DSH runtime-context 的投影形态。
+  runtime_context: descriptor("history_continuity", "resume_history", true, "sr.runtime_context"),
   skills_listing: descriptor("current_turn", "resume_history", true, "sr.skills_listing"),
   // 生命周期 Hook（SessionStart / UserPromptSubmit / Stop）的附加上下文：先写库再进历史，冷恢复原样回放。
   // 修复原因：以前只写内存，冷恢复后丢失，provider 请求前缀改变、缓存失效。

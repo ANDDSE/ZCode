@@ -46,6 +46,10 @@ import {
   type StaticPlugin,
 } from "@zcode/shared/extension-host";
 import type { PluginSandboxHandle, PluginSandboxRegisterInput } from "@zcode/shared/mcp-apps";
+import {
+  runtimeContextSectionsSchema,
+  type RuntimeContextSection,
+} from "@zcode/shared";
 import type { IPluginManagementService } from "#src/plugins/pluginManagement.js";
 import type { IModelSelectionService } from "#src/model-provider/providerFacadeServices.js";
 import type { PluginMutationSucceededEvent } from "#src/plugins/pluginManagementService.js";
@@ -519,6 +523,42 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
       const target = connection;
       if (!target) throw new Error("extension host is not connected");
       await target.host.executeCommand(parsed);
+    },
+    async readRuntimeContext(input): Promise<readonly RuntimeContextSection[] | null> {
+      const target = connection;
+      if (!target) return null;
+      const command = table.plugins
+        .flatMap((plugin) => (plugin.extension?.state === "ok" ? plugin.extension.commands : []))
+        .find(
+          (candidate) =>
+            candidate.pluginId.startsWith("aurabot@") &&
+            candidate.id.endsWith("/runtime-context"),
+        );
+      if (!command) return null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const value = await Promise.race([
+          target.host.executeCommand({
+            commandId: command.id,
+            scope: { kind: "app" },
+            args: { sessionId: input.sessionId },
+          }),
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), 1_500);
+            timer.unref?.();
+          }),
+        ]);
+        if (!value || typeof value !== "object" || !("sections" in value)) return null;
+        const raw = (value as { sections?: unknown }).sections;
+        if (raw === null) return null;
+        const parsed = runtimeContextSectionsSchema.safeParse(raw);
+        return parsed.success ? parsed.data : null;
+      } catch {
+        // 扩展进程断开、命令失败或超时都只是暂不可用；不清空 core 已保留的快照。
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     },
     provideMentionItems: (input) =>
       provideMentionItems(provideMentionItemsInputSchema.parse(input)),

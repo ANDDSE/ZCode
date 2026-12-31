@@ -96,6 +96,18 @@ export const INTERRUPT_MARKER_SOURCE = "interrupt_marker" satisfies RuntimeMessa
 export const OUTPUT_TOKEN_CONTINUATION_SOURCE =
   "output_token_continuation" satisfies RuntimeMessageSource;
 
+/** 原生运行时上下文的一段命名贡献；顺序与名称一起参与快照比较。 */
+export interface RuntimeContextSection {
+  name: string;
+  text: string;
+}
+
+/** 随隐藏快照落盘的结构化事实，冷恢复只依赖它重建比较基线。 */
+export interface RuntimeContextSnapshotMetadata {
+  version: 1;
+  sections: RuntimeContextSection[];
+}
+
 export interface RuntimeMessageMetadata {
   compactBoundary?: { boundaryId: string; preCompactDiscoveredTools?: readonly string[] };
   toolSearchAnnouncement?: ToolSearchAnnouncement;
@@ -116,6 +128,8 @@ export interface RuntimeMessageMetadata {
   inputPresentation?: RuntimeInputPresentation;
   /** 这条输入的页面状态 reminder 正文；provider 投影排序结束后才在输入旁派生 reminder。 */
   genUiState?: string;
+  /** 原生运行时上下文快照的结构化 sections；正文只在外层 runtime_context 附件里。 */
+  runtimeContextSnapshot?: RuntimeContextSnapshotMetadata;
 }
 
 export interface RuntimeMessageMessageEntry {
@@ -716,7 +730,14 @@ export function cloneRuntimeMessageMetadata(
   metadata: RuntimeMessageMetadata | undefined,
 ): RuntimeMessageMetadata | undefined {
   if (!metadata) return undefined;
-  const { agentListingDelta, skillsListingDelta, environment, instructions, ...rest } = metadata;
+  const {
+    agentListingDelta,
+    skillsListingDelta,
+    environment,
+    instructions,
+    runtimeContextSnapshot,
+    ...rest
+  } = metadata;
   const delta = parseAgentListingDelta(agentListingDelta);
   const skillsDelta =
     metadata.source === "skills_listing" ? parseSkillsListingDelta(skillsListingDelta) : undefined;
@@ -751,7 +772,37 @@ export function cloneRuntimeMessageMetadata(
     ...(metadata.toolSearchHiddenNames
       ? { toolSearchHiddenNames: [...metadata.toolSearchHiddenNames] }
       : {}),
+    ...(runtimeContextSnapshot
+      ? {
+          runtimeContextSnapshot: {
+            version: runtimeContextSnapshot.version,
+            sections: runtimeContextSnapshot.sections.map((section) => ({ ...section })),
+          },
+        }
+      : {}),
   };
+}
+
+/** 冷恢复与 live 共用：不接受缺字段、空名字/空正文或重名 sections。 */
+export function parseRuntimeContextSnapshotMetadata(
+  value: unknown,
+): RuntimeContextSnapshotMetadata | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.version !== 1 || !Array.isArray(record.sections)) return undefined;
+  const sections: RuntimeContextSection[] = [];
+  const names = new Set<string>();
+  for (const raw of record.sections) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const section = raw as Record<string, unknown>;
+    if (typeof section.name !== "string" || typeof section.text !== "string") return undefined;
+    const name = section.name.trim();
+    const text = section.text.trim();
+    if (!name || !text || names.has(name)) return undefined;
+    names.add(name);
+    sections.push({ name, text });
+  }
+  return { version: 1, sections };
 }
 
 function messageFromEntryInput(input: ModelInputMessage | RuntimeMessageEntry): ModelInputMessage {

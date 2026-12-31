@@ -4474,6 +4474,10 @@ parentPort.on("message", async (e: Electron.MessageEvent) => {
               hostApiNetworkTransport,
               resolveClientLanguage: resolveHostClientLanguage,
               resolveReplyLanguage: () => replyLanguage,
+              resolveRuntimeContext: async (sessionId) => {
+                const extensions = activeServices?.getOptional(IExtensionsService);
+                return extensions ? extensions.readRuntimeContext({ sessionId }) : null;
+              },
               authorizeLocalMediaPreviewPath,
               // launch.md「The user's choice」：本机用户选择变化后，推给本窗口所有在线的远程 Host。
               forwardDynamicWorkflowUserMode: (mode) => {

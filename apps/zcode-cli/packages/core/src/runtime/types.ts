@@ -29,7 +29,7 @@ import type {
 } from "@zcode/contracts";
 import type { ZCodeProviderAccountAccess } from "@zcode/shared";
 import type { EffectiveModelSelectionResolver } from "@zcode/shared/model-selection";
-import type { RuntimeMessageEntry } from "../agent/message-history.js";
+import type { RuntimeContextSection, RuntimeMessageEntry } from "../agent/message-history.js";
 import type { ProviderToolRound } from "./provider-tool-rounds/contract.js";
 import type {
   CompactPhase,
@@ -396,6 +396,16 @@ export interface AgentRuntimeDeps {
     signal?: AbortSignal;
     traceContext: TraceContext;
   }) => Promise<string | null>;
+  /**
+   * 原生运行时上下文 provider：每个模型请求前读取当前 sections。
+   * null 表示 Host 不支持或当前无 provider（跳过，不改变已公告快照）；
+   * [] 表示明确无上下文（若历史有快照则写 cleared）；reject/timeout 由 core 跳过本次。
+   */
+  readRuntimeContext?: (input: {
+    sessionId: SessionId;
+    signal?: AbortSignal;
+    traceContext: TraceContext;
+  }) => Promise<readonly RuntimeContextSection[] | null>;
   permissionService?: PermissionService;
   permissionBroker?: PermissionBrokerPort;
   toolScheduler?: ToolScheduler;

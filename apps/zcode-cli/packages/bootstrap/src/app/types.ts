@@ -197,6 +197,8 @@ export interface ZCodeAppOptions {
   providerRuntimeHeadersPort?: ProviderRuntimeHeadersPort;
   /** 回复语言来源：向 Host 读回复语言设置。只给主 runtime；没有 Host（TUI/headless）时缺省。 */
   readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];
+  /** 原生运行时上下文 provider：每个模型请求前向 Host 读取当前 sections。 */
+  readRuntimeContext?: AgentRuntimeDeps["readRuntimeContext"];
   loggerFactory?: LoggerFactory;
   officialPluginRoots?: string[];
   pluginStorageRoot?: string;
