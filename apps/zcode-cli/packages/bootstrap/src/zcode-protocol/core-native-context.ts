@@ -10,6 +10,7 @@ import {
   InProcessContextHost,
   RequiredContextProviderError,
   type RuntimeContextRequestContext,
+  type RuntimePreStepMessage,
 } from "@zcode/core";
 import {
   isTrustedProviderWatchEnabled,
@@ -47,6 +48,8 @@ export interface CoreNativeContextHandle {
   read: CoreNativeContextReader;
   /** 显式重载受信任 provider 模块（等价于更新 .reload 标记后的下一次 read）。 */
   reload(): Promise<void>;
+  /** 受信任 in-process pre-step hooks：返回仅本次模型请求可见的临时提醒。 */
+  preStep(input: CoreNativeContextInput): Promise<readonly RuntimePreStepMessage[] | null>;
   /** 当前受信任模块状态（调试/测试用）。 */
   trustedProviders(): TrustedProviderModuleState[];
   dispose(): Promise<void>;
@@ -167,6 +170,12 @@ export async function createCoreNativeContextProvider(
     },
     reload: () => loader.reloadAll(),
     trustedProviders: () => loader.status(),
+    preStep: (input) =>
+      host.runPreStep({
+        sessionId: input.sessionId,
+        ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+      }),
     dispose: async () => {
       await loader.dispose();
       await host.dispose();

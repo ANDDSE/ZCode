@@ -144,4 +144,32 @@ describe("in-process context host + core projection", () => {
     expect(contextEntries(runtime)).toHaveLength(0);
     await host.dispose();
   });
+
+  it("injects pre-step reminders only into the current request without persisting history", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const runtime = createRuntime({
+      readPreStepMessages: async (input) => {
+        seen.push({
+          ...input,
+          requestContext: input.requestContext as Record<string, unknown> | undefined,
+        });
+        return [{ id: "self-test", text: `临时 pre-step 提醒：step=${input.requestContext?.step ?? "?"}` }];
+      },
+    });
+    await runtime.executeTurn("first");
+    await runtime.executeTurn("second");
+    expect(seen).toHaveLength(2);
+    expect(seen[0]?.requestContext).toMatchObject({ step: 1 });
+    expect(seen[1]?.requestContext).toMatchObject({ step: 1 });
+    expect(JSON.stringify(requests[0]?.messages)).toContain("临时 pre-step 提醒：step=1");
+    expect(JSON.stringify(requests[1]?.messages)).toContain("临时 pre-step 提醒：step=1");
+    // ephemeral: 不进 messageHistory
+    expect(
+      entries(runtime).some(
+        (entry) =>
+          entry.kind === "attachment" &&
+          (entry.metadata as { source?: string }).source === "pre_step",
+      ),
+    ).toBe(false);
+  });
 });

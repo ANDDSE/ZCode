@@ -362,6 +362,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
             providerRuntimeHeadersPort: options.providerRuntimeHeadersPort,
             readReplyLanguage: options.readReplyLanguage,
             readRuntimeContext: options.readRuntimeContext,
+            readPreStepMessages: options.readPreStepMessages,
             modelAdapter: options.modelAdapter,
             env: options.env,
             skipUserConfig: options.skipUserConfig,
@@ -1091,6 +1092,7 @@ export async function createZCodeApp(options: ZCodeAppOptions): Promise<ZCodeApp
       providerRuntimeHeadersPort: options.providerRuntimeHeadersPort,
       readReplyLanguage: options.readReplyLanguage,
       readRuntimeContext: options.readRuntimeContext,
+      readPreStepMessages: options.readPreStepMessages,
       resolveEffectiveModelSelection: options.resolveEffectiveModelSelection,
       isRemoteWorkspace: () =>
         isRemoteWorkspaceIdentity(runtimeConfig.memory?.workspaceIdentity ?? ""),

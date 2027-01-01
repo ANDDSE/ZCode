@@ -380,7 +380,7 @@ export async function appendRequestAnnouncements(
   traceContext: TraceContext,
   signal?: AbortSignal,
   requestContext?: RuntimeContextRequestContext,
-): Promise<void> {
+): Promise<RuntimeAttachmentEntry[]> {
   const sessionContext = await resolveSessionContextAnnouncement(
     runtime,
     state.entries,
@@ -402,6 +402,42 @@ export async function appendRequestAnnouncements(
     [...buildRequestAnnouncements(runtime, state.entries, sessionContext), ...runtimeContext],
     traceContext,
   );
+  // pre-step hooks 只产出当前请求的临时提醒，不写入 state/history；由调用方拼到 requestEntries。
+  return readCurrentPreStepMessages(runtime, traceContext, signal, requestContext);
+}
+
+/**
+ * 受信任 in-process pre-step hooks：每次请求前求值，返回临时 reminder 条目。
+ * 不持久化、不参与 runtime_context 快照/去重；读取失败仅 debug 跳过本次。
+ */
+async function readCurrentPreStepMessages(
+  runtime: AgentRuntimeInternal,
+  traceContext: TraceContext,
+  signal?: AbortSignal,
+  requestContext?: RuntimeContextRequestContext,
+): Promise<RuntimeAttachmentEntry[]> {
+  const read = runtime.readPreStepMessages;
+  if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return [];
+  try {
+    const messages = await read({
+      sessionId: runtime.sessionId,
+      signal,
+      traceContext,
+      ...(requestContext ? { requestContext } : {}),
+    });
+    if (!messages?.length) return [];
+    return messages
+      .filter((message) => typeof message.text === "string" && message.text.trim().length > 0)
+      .map((message) => systemReminderAttachmentEntry("pre_step", message.text));
+  } catch (error) {
+    runtime.logger?.debug("Pre-step hooks skipped", {
+      ...traceContextToLogContext(traceContext),
+      event: "runtime_pre_step.skipped",
+      module: "core.runtime",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
 }
 
 /**

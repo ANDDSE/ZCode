@@ -174,6 +174,29 @@ export default {
 - 诊断 API：`CoreNativeContextHandle.reload()` 可直接触发；`trustedProviders()` 返回当前模块状态（active/failed/error）。日志由 bootstrap logger 输出（加载/重载/失败）。
 - 诊断文件/面板：loader 每次加载/重载后写 `~/.zcode/context-providers/.status.json`（`.status.json` 本身不被 watcher 当模块处理；包含 directory/watch/allowlist/modules/updatedAt）；桥 `GET /api/runtime-context-status` 读取该文件并返回 `trustedProviders`，小谱面板「原生运行时上下文」显示受信任模块数、目录、watcher 状态、允许列表与各模块状态/错误。状态文件只是诊断快照，权威状态仍在 core 进程内的 loader。
 
+## 受信任 in-process pre-step hooks（平台 v1.6）
+
+- 受信任模块的 `activate(ctx)` 除 `ctx.registerProvider` 外，还可调用：
+
+```js
+ctx.registerPreStepHook({
+  id: "example-pre-step",
+  order: 50,
+  timeoutMs: 1000,
+  evaluate: ({ requestContext }) => [`临时提醒：本轮第 ${requestContext?.step ?? "?"} 步`],
+});
+```
+
+- `evaluate` 返回 `string[]` 或 `{ id?: string; text: string }[]`，`null` 表示本次无临时提醒；支持异步、`AbortSignal`、单 hook 超时（默认 host timeout 250ms）。
+- core 在每个主会话模型请求的 runtime_context/请求前公告之后调用 `readPreStepMessages`（仅受信任 in-process，无扩展 RPC 实现）；每条消息以新的 `system-reminder` source `pre_step`（`per_current_turn`）**仅拼入本次 `requestEntries`**：
+  - 不写入 `state.turnRequestState.entries` / 会话历史 / runtime_context 快照；
+  - 每个模型步骤重新求值（即使内容相同也会重新注入当前请求）；
+  - 不参与去重、不重注历史；resume/rewind 后不会复现旧 pre-step 文本；
+  - hook 失败/超时/非法结果只 warn 跳过该 hook，不影响其它 hook 或模型请求；不做 required fail-closed；
+  - 只对 `main_turn` 生效（与 runtime_context 一致）；subagent 暂不调用。
+- 多个 hook 按 `order`（默认 0）再按注册顺序串行合并输出；输出文本按原样进入当前请求的 user 侧 reminder。
+- 扩展 provider/扩展 RPC 暂不支持 pre-step；`ZCODE_DISABLE_INPROCESS_CONTEXT=1` 时 core-native host 不存在，pre-step 也不可用。
+
 ## 错误与失败语义（Phase 3）
 
 - `null`：没有 provider、或本次没有 provider 给出数组结果 → 跳过本次，不清空旧快照。

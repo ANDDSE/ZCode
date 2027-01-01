@@ -6,7 +6,7 @@
  */
 import { normalizeRuntimeContextSections } from "./runtime-context.js";
 import type { RuntimeContextSection } from "../../agent/message-history.js";
-import type { RuntimeContextRequestContext } from "../types.js";
+import type { RuntimeContextRequestContext, RuntimePreStepMessage } from "../types.js";
 
 export type InProcessProviderState = "pending" | "activating" | "active" | "failed" | "unloading" | "disposed";
 export type InProcessDisposer = () => void | Promise<void>;
@@ -37,8 +37,25 @@ export interface InProcessProviderRegistration {
 export interface InProcessPluginContext {
   /** 注册一个 provider；注册自动成为本插件 effect，随插件卸载撤销。 */
   registerProvider(definition: InProcessProviderRegistration): InProcessDisposer;
+  /** 注册一个 pre-step hook：每次模型请求前求值，返回仅本次请求可见的临时提醒。 */
+  registerPreStepHook(definition: InProcessPreStepHookRegistration): InProcessDisposer;
   /** 注册一个自定义 effect；回调返回 disposer。 */
   effect(setup: () => InProcessDisposer): InProcessDisposer;
+}
+
+export interface InProcessPreStepHookRegistration {
+  /** 可选诊断 id；不要求全局唯一。 */
+  id?: string;
+  /** 数值越小越先；同 order 按注册顺序。 */
+  order?: number;
+  /** 仅对 Promise 生效；同步阻塞无法被 AbortSignal 抢占。 */
+  timeoutMs?: number;
+  evaluate: (
+    context: InProcessProviderContext,
+  ) =>
+    | readonly (string | RuntimePreStepMessage)[]
+    | null
+    | Promise<readonly (string | RuntimePreStepMessage)[] | null>;
 }
 
 export type InProcessPluginSetup = (context: InProcessPluginContext) => void | Promise<void>;
@@ -81,6 +98,14 @@ export interface InProcessContextHostOptions {
 interface ProviderRecord {
   pluginId: string;
   registration: InProcessProviderRegistration;
+  order: number;
+  sequence: number;
+}
+
+interface PreStepHookRecord {
+  pluginId: string;
+  key: string;
+  registration: InProcessPreStepHookRegistration;
   order: number;
   sequence: number;
 }
@@ -149,6 +174,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: AbortSi
 export class InProcessContextHost {
   private readonly plugins = new Map<string, PluginRecord>();
   private readonly providers = new Map<string, ProviderRecord>();
+  private readonly preStepHooks = new Map<string, PreStepHookRecord>();
   private readonly defaultTimeoutMs: number;
   private readonly log: NonNullable<InProcessContextHostOptions["log"]>;
   private sequence = 0;
@@ -252,6 +278,23 @@ export class InProcessContextHost {
           if (this.providers.get(definition.id) === provider) this.providers.delete(definition.id);
         });
       },
+      registerPreStepHook: (definition) => {
+        if (typeof definition.evaluate !== "function") {
+          throw new Error("pre-step hook has no evaluate()");
+        }
+        const key = `${record.id}:pre-step:${++this.sequence}`;
+        const hook: PreStepHookRecord = {
+          pluginId: record.id,
+          key,
+          registration: definition,
+          order: definition.order ?? 0,
+          sequence: this.sequence,
+        };
+        this.preStepHooks.set(key, hook);
+        return addEffect(() => {
+          if (this.preStepHooks.get(key) === hook) this.preStepHooks.delete(key);
+        });
+      },
       effect: (setup) => {
         const disposer = setup();
         if (typeof disposer !== "function") throw new Error("effect setup must return a disposer");
@@ -335,10 +378,75 @@ export class InProcessContextHost {
     return sawArray ? sections : null;
   }
 
+  /**
+   * 运行所有 active 插件的 pre-step hook：每次调用重新求值，不缓存、不写历史。
+   * 单个 hook 失败/超时/返回非法只跳过它；没有任何消息时返回 null。
+   * 这里是受信任 in-process 能力，不做 required fail-closed（与 runtime-context provider 区分）。
+   */
+  async runPreStep(context: InProcessProviderContext): Promise<readonly RuntimePreStepMessage[] | null> {
+    if (this.disposed) return null;
+    const active = [...this.preStepHooks.values()]
+      .filter((hook) => {
+        const plugin = this.plugins.get(hook.pluginId);
+        return plugin?.state === "active";
+      })
+      .sort((a, b) => a.order - b.order || a.sequence - b.sequence);
+    if (active.length === 0) return null;
+    const results = await Promise.all(active.map(async (hook) => {
+      const startedAt = performance.now();
+      const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (context.signal?.aborted) controller.abort();
+      else context.signal?.addEventListener("abort", onExternalAbort, { once: true });
+      try {
+        const timeoutMs = hook.registration.timeoutMs ?? this.defaultTimeoutMs;
+        const value = await withTimeout(
+          Promise.resolve().then(() =>
+            hook.registration.evaluate({ ...context, signal: controller.signal }),
+          ),
+          timeoutMs,
+          controller.signal,
+        );
+        if (value === null) return [];
+        if (!Array.isArray(value)) throw new Error("pre-step hook must return messages array or null");
+        const messages: RuntimePreStepMessage[] = [];
+        for (const item of value) {
+          if (typeof item === "string") {
+            if (item.trim()) messages.push({ text: item });
+          } else if (
+            item &&
+            typeof item === "object" &&
+            typeof (item as { text?: unknown }).text === "string" &&
+            (item as { text: string }).text.trim()
+          ) {
+            messages.push({
+              text: (item as { text: string }).text,
+              ...(typeof (item as { id?: unknown }).id === "string"
+                ? { id: (item as { id: string }).id }
+                : {}),
+            });
+          }
+        }
+        return messages;
+      } catch (error) {
+        this.log(
+          "warn",
+          `context pre-step hook ${hook.registration.id ?? hook.key} failed: ${errorText(error)} (${Math.max(0, Math.round(performance.now() - startedAt))}ms)`,
+        );
+        return [];
+      } finally {
+        context.signal?.removeEventListener("abort", onExternalAbort);
+      }
+    }));
+    const messages = results.flat();
+    return messages.length > 0 ? messages : null;
+  }
+
   /** 诊断快照：插件状态、provider 名与最近评估记录（最多 100 条）。 */
   diagnose(): {
     plugins: InProcessPluginSnapshot[];
     providers: Array<{ id: string; pluginId: string; order: number; required: boolean }>;
+    preStepHooks: Array<{ key: string; pluginId: string; id?: string; order: number }>;
     recentEvaluations: InProcessProviderDiagnostic[];
   } {
     return {
@@ -353,6 +461,12 @@ export class InProcessContextHost {
         order: provider.order,
         required: provider.registration.required === true,
       })),
+      preStepHooks: [...this.preStepHooks.values()].map((hook) => ({
+        key: hook.key,
+        pluginId: hook.pluginId,
+        id: hook.registration.id,
+        order: hook.order,
+      })),
       recentEvaluations: this.diagnostics.slice(-100),
     };
   }
@@ -365,6 +479,7 @@ export class InProcessContextHost {
       for (const record of this.plugins.values()) await this.unloadRecord(record);
       this.plugins.clear();
       this.providers.clear();
+      this.preStepHooks.clear();
     });
   }
 }

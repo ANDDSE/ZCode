@@ -24,6 +24,7 @@ export type {
   PermissionDecisionResult,
   ProviderRuntimeHeadersPort,
   RuntimeContextRequestContext,
+  RuntimePreStepMessage,
   ResumeSessionOptions,
   ResumeSessionResult,
   StopActiveForegroundExecutionOptions,

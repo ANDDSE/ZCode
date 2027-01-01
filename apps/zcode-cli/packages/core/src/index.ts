@@ -196,6 +196,7 @@ export type {
   PromptAdmissionReceipt,
   ProviderRuntimeHeadersPort,
   RuntimeContextRequestContext,
+  RuntimePreStepMessage,
   ResumeSessionOptions,
   ResumeSessionResult,
   StartSavedWorkflowRunResult,

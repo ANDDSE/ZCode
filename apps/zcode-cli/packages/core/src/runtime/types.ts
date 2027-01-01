@@ -382,6 +382,13 @@ export interface RuntimeContextRequestContext {
   modelSelection: { providerId: string; modelId: string };
 }
 
+/** 受信任 in-process pre-step hook 返回的临时提醒；只进入本次模型请求，不写会话历史。 */
+export interface RuntimePreStepMessage {
+  /** 可选来源/诊断 id；不参与模型可见正文。 */
+  id?: string;
+  text: string;
+}
+
 export interface AgentRuntimeDeps {
   /** 只读目录入口；必须同步读取内存，不在请求收集阶段进行 I/O。 */
   getAgentDefinitions?: GetAgentDefinitions;
@@ -417,6 +424,17 @@ export interface AgentRuntimeDeps {
     /** 只读请求元信息：当前 turn、1-based model step、当前模型选择。 */
     requestContext?: RuntimeContextRequestContext;
   }) => Promise<readonly RuntimeContextSection[] | null>;
+  /**
+   * 受信任 in-process pre-step hooks：每次模型请求前求值，返回**仅本次请求**可见的临时提醒。
+   * 这些提醒不写入会话历史（与 runtime_context 快照不同）；null/[] 表示本次无临时消息。
+   * 读取异常由 core 跳过本次，不影响模型请求。
+   */
+  readPreStepMessages?: (input: {
+    sessionId: SessionId;
+    signal?: AbortSignal;
+    traceContext: TraceContext;
+    requestContext?: RuntimeContextRequestContext;
+  }) => Promise<readonly RuntimePreStepMessage[] | null>;
   permissionService?: PermissionService;
   permissionBroker?: PermissionBrokerPort;
   toolScheduler?: ToolScheduler;

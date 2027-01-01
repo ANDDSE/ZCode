@@ -198,6 +198,7 @@ export class AgentRuntime {
   private providerRuntimeHeadersPort?: AgentRuntimeDeps["providerRuntimeHeadersPort"];
   private readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];
   private readRuntimeContext?: AgentRuntimeDeps["readRuntimeContext"];
+  private readPreStepMessages?: AgentRuntimeDeps["readPreStepMessages"];
   private browserControlPort?: AgentRuntimeDeps["browserControlPort"];
   /** 模型请求准入端口；随每次模型请求进调用上下文。 */
   private modelRequestAdmission?: AgentRuntimeDeps["modelRequestAdmission"];
@@ -366,6 +367,7 @@ export class AgentRuntime {
     this.providerRuntimeHeadersPort = deps.providerRuntimeHeadersPort;
     this.readReplyLanguage = deps.readReplyLanguage;
     this.readRuntimeContext = deps.readRuntimeContext;
+    this.readPreStepMessages = deps.readPreStepMessages;
     this.browserControlPort = deps.browserControlPort;
     this.modelRequestAdmission = deps.modelRequestAdmission;
     configureOffPeakRuntime(

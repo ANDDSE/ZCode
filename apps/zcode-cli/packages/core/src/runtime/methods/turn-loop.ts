@@ -202,7 +202,7 @@ export async function runRegularTurnLoop(
 
     // 请求前公告在 compaction 之后运行，
     // 不受输入附件跳过规则影响；按类型对历史去重，通常为空。
-    await appendRequestAnnouncements(
+    const preStepEntries = await appendRequestAnnouncements(
       this,
       state.turnRequestState,
       state.turnTraceContext,
@@ -213,7 +213,8 @@ export async function runRegularTurnLoop(
         modelSelection: { providerId: state.model.providerId, modelId: state.model.modelId },
       },
     );
-    const requestEntries = [...state.turnRequestState.entries];
+    // pre-step 临时提醒只进入本次请求；不写 state/history，下一步重新求值。
+    const requestEntries = [...state.turnRequestState.entries, ...preStepEntries];
     const prepared = prepareRuntimeProviderRequest(this, {
       model: state.model,
       tools,

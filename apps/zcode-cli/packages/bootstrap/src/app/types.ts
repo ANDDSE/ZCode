@@ -199,6 +199,8 @@ export interface ZCodeAppOptions {
   readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];
   /** 原生运行时上下文 provider：每个模型请求前向 Host 读取当前 sections。 */
   readRuntimeContext?: AgentRuntimeDeps["readRuntimeContext"];
+  /** 受信任 in-process pre-step hooks：返回仅本次模型请求可见的临时提醒。 */
+  readPreStepMessages?: AgentRuntimeDeps["readPreStepMessages"];
   loggerFactory?: LoggerFactory;
   officialPluginRoots?: string[];
   pluginStorageRoot?: string;

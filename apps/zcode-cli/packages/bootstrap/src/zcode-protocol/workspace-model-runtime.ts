@@ -114,6 +114,13 @@ export async function createWorkspaceZCodeApp(
           warn: warnContext,
         })
       : rpcRuntimeContextReader);
+  // pre-step 目前只支持受信任 in-process 模块；没有扩展 RPC 实现（避免把临时提醒落盘/跨进程）。
+  const readPreStepMessages =
+    options.readPreStepMessages ??
+    (coreNativeContext
+      ? (input: Parameters<NonNullable<ZCodeAppOptions["readPreStepMessages"]>>[0]) =>
+          coreNativeContext.preStep(input as Parameters<typeof coreNativeContext.preStep>[0])
+      : undefined);
   return context.deps.createZCodeApp({
     ...options,
     // Hook Trust 等对外字段用会话所属 workspace 的 key；受管 worktree 会话 = 项目 key。
@@ -128,6 +135,7 @@ export async function createWorkspaceZCodeApp(
     providerRuntimeHeadersPort,
     readReplyLanguage,
     readRuntimeContext,
+    ...(readPreStepMessages ? { readPreStepMessages } : {}),
     runtimeConfig: {
       ...options.runtimeConfig,
       // createZCodeApp 会把 workingDirectory 规范化为执行 cwd。把协议入口的

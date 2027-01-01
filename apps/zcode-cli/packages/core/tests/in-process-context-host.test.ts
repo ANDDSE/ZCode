@@ -108,4 +108,33 @@ describe("in-process context host spike", () => {
     expect(await host.read({ sessionId: "s" })).toEqual([{ name: "same", text: "one" }]);
     await host.dispose();
   });
+
+  it("runs pre-step hooks with request metadata and removes them on deactivate", async () => {
+    const host = new InProcessContextHost();
+    const seen: string[] = [];
+    await host.activate("pre-step-plugin", (ctx) => {
+      ctx.registerPreStepHook({
+        id: "ephemeral",
+        evaluate: ({ requestContext }) => {
+          seen.push(`step=${requestContext?.step}`);
+          return [{ id: "test", text: `pre-step step=${requestContext?.step}` }, "plain"];
+        },
+      });
+    });
+    const requestContext = {
+      turnId: "turn_test",
+      step: 2,
+      modelSelection: { providerId: "provider", modelId: "model" },
+    };
+    expect(await host.runPreStep({ sessionId: "s", requestContext })).toEqual([
+      { id: "test", text: "pre-step step=2" },
+      { text: "plain" },
+    ]);
+    expect(seen).toEqual(["step=2"]);
+    expect(host.diagnose().preStepHooks).toHaveLength(1);
+    await host.deactivate("pre-step-plugin");
+    expect(await host.runPreStep({ sessionId: "s", requestContext })).toBeNull();
+    expect(host.diagnose().preStepHooks).toEqual([]);
+    await host.dispose();
+  });
 });
