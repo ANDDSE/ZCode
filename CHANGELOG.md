@@ -32,7 +32,7 @@ First public release of the community OSS fork. Windows x64 NSIS installer, publ
 ### Release metadata
 
 - Release tag: `v4.2.0-oss.1` → commit `4408bbb`.
-- Detailed fork history: branch `oss/signpath-v4.2.0` (head `e93cea1` at time of writing); integration line: `main` (upstream main + fork integration commit).
+- Detailed fork history: branch `oss/signpath-v4.2.0`; integration line: `main` (upstream history plus fork integration commit).
 - Installer SHA-256 (release asset `ZCode-4.2.0-win-x64.exe`, 203,748,426 bytes):
   `52ccb5b59fd6e5291d49eedbc9313bad3fe703f5f75dce582f268f41e6906e4a`
 - Signed status: **not signed**; expected publisher after SignPath approval: SignPath Foundation.
