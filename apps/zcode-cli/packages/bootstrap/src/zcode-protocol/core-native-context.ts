@@ -39,6 +39,8 @@ export interface CoreNativeContextOptions {
   log?: (level: "info" | "warn" | "error", message: string) => void;
   /** 是否启用受信任模块目录 watcher（HMR）；省略时取 ZCODE_DISABLE_PROVIDER_WATCH。 */
   watch?: boolean;
+  /** 可选允许列表（文件名或文件名去 .mjs）；省略时取 ZCODE_CONTEXT_PROVIDERS_ALLOW（逗号分隔），再缺省为全部。 */
+  allowlist?: string[];
 }
 
 export interface CoreNativeContextHandle {
@@ -138,6 +140,14 @@ export async function createCoreNativeContextProvider(
     directory: providersDir,
     log,
     watch: options.watch ?? isTrustedProviderWatchEnabled(options.env),
+    allowlist:
+      options.allowlist ??
+      (options.env?.ZCODE_CONTEXT_PROVIDERS_ALLOW ??
+        process.env.ZCODE_CONTEXT_PROVIDERS_ALLOW ??
+        "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
   });
   await loader.initialize();
   return {

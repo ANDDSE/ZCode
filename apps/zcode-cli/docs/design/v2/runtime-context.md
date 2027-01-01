@@ -143,6 +143,7 @@ AgentRuntime.readRuntimeContext
 ## 受信任进程内 provider 模块（平台 v1.1）
 
 - **来源目录**：默认 `~/.zcode/context-providers/`（可用 `ZCODE_CONTEXT_PROVIDERS_DIR` 覆盖）；仅加载目录直属的 `*.mjs`（跳过 `.` 开头与子目录）。目录在启动时若不存在会被创建为空目录。
+- **可选允许列表**：`ZCODE_CONTEXT_PROVIDERS_ALLOW`（逗号分隔文件名或去 `.mjs` 的文件名）设置后只加载列表内模块；缺省加载目录全部 `.mjs`。允许列表在启动时固定，修改后需重启 ZCode；它不是签名校验，只是运行时的名字过滤。
 - **信任边界**：模块运行在 ZCode agent 进程内，拥有完整进程权限；只能由运维/开发者显式放置受信任文件，不是沙箱。非受信任第三方插件仍应使用扩展 RPC provider。
 - **模块契约**（ESM，默认导出对象或 `activate` 函数）：
 
@@ -170,7 +171,8 @@ export default {
   - 显式 reload 仍保留：写/更新 `.reload` 标记（mtime+size）在下一次 `read()` 前触发；或调用 `handle.reload()`。
   - 所有 reload 卸载旧模块、以带 `?v=` 的缓存绕过 URL 重新 import 并激活全部 `.mjs`；watcher 失败时只 warn，显式 reload 仍可用。
 - 模块静态依赖仍按 Node ESM 缓存；只有入口文件带缓存绕过查询串，若模块依赖本地 helper，自动/显式 reload 都不能保证 helper 更新，需要重新启动 ZCode。reload 时若新模块 import 失败，上一次成功的旧实例会保留；若逻辑激活失败，旧实例已被 host 卸载（由 host.activate 语义决定），下一次 reload 可修复。
-- 诊断：`CoreNativeContextHandle.reload()` 可直接触发；`trustedProviders()` 返回当前模块状态（active/failed/error）。日志由 bootstrap logger 输出（加载/重载/失败）；没有独立 UI 状态面板。
+- 诊断 API：`CoreNativeContextHandle.reload()` 可直接触发；`trustedProviders()` 返回当前模块状态（active/failed/error）。日志由 bootstrap logger 输出（加载/重载/失败）。
+- 诊断文件/面板：loader 每次加载/重载后写 `~/.zcode/context-providers/.status.json`（`.status.json` 本身不被 watcher 当模块处理；包含 directory/watch/allowlist/modules/updatedAt）；桥 `GET /api/runtime-context-status` 读取该文件并返回 `trustedProviders`，小谱面板「原生运行时上下文」显示受信任模块数、目录、watcher 状态、允许列表与各模块状态/错误。状态文件只是诊断快照，权威状态仍在 core 进程内的 loader。
 
 ## 错误与失败语义（Phase 3）
 

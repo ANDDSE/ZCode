@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import {
 import {
   isTrustedProviderWatchEnabled,
   TRUSTED_PROVIDER_RELOAD_MARKER,
+  TRUSTED_PROVIDER_STATUS_FILE,
 } from "../src/zcode-protocol/trusted-provider-loader.js";
 
 const dirs: string[] = [];
@@ -170,5 +171,28 @@ describe("trusted in-process provider loader", () => {
     expect(isTrustedProviderWatchEnabled({ ZCODE_DISABLE_PROVIDER_WATCH: "1" })).toBe(false);
     expect(isTrustedProviderWatchEnabled({ ZCODE_DISABLE_PROVIDER_WATCH: "true" })).toBe(false);
     expect(isTrustedProviderWatchEnabled({})).toBe(true);
+  });
+
+  it("honors an allowlist and writes module diagnostics status for the panel", async () => {
+    const dir = tempDir();
+    writeModule(dir, "allowed.mjs", "allowed");
+    writeModule(dir, "blocked.mjs", "blocked");
+    const handle = await createCoreNativeContextProvider({
+      env: {},
+      providersDir: dir,
+      watch: false,
+      allowlist: ["allowed"],
+    });
+    handles.push(handle!);
+    const sections = await handle!.read({ sessionId: "sess_test" });
+    expect(sections?.map((section) => section.name)).toEqual(["trusted_context", "time_context"]);
+    expect(sections?.find((section) => section.name === "trusted_context")?.text).toBe("allowed:none");
+    expect(handle!.trustedProviders().map((state) => state.file)).toEqual(["allowed.mjs"]);
+    const status = JSON.parse(readFileSync(join(dir, TRUSTED_PROVIDER_STATUS_FILE), "utf8"));
+    expect(status.watch).toBe(false);
+    expect(status.allowlist).toEqual(["allowed.mjs"]);
+    expect(status.modules).toEqual([
+      { file: "allowed.mjs", pluginId: "trusted:allowed", state: "active" },
+    ]);
   });
 });

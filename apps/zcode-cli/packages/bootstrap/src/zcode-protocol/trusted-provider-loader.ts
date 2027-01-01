@@ -20,7 +20,7 @@
  * - 显式：写入/更新 `.reload` 标记，下一次 `read()` 前检查；或调用 `reload()`。
  * 两者都卸载旧模块、重新 import 并激活；模块静态依赖仍按 Node 缓存。
  */
-import { mkdirSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
+import { mkdirSync, readdirSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +30,7 @@ import type {
 } from "@zcode/core";
 
 export const TRUSTED_PROVIDER_RELOAD_MARKER = ".reload";
+export const TRUSTED_PROVIDER_STATUS_FILE = ".status.json";
 
 export interface TrustedProviderLoaderOptions {
   host: InProcessContextHost;
@@ -39,6 +40,8 @@ export interface TrustedProviderLoaderOptions {
   watch?: boolean;
   /** 文件事件合并窗口，默认 150ms。 */
   debounceMs?: number;
+  /** 可选的允许文件名/文件名去 .mjs 列表；省略表示目录下全部 .mjs。 */
+  allowlist?: string[];
 }
 
 export interface TrustedProviderModuleState {
@@ -93,6 +96,7 @@ export class TrustedProviderLoader {
   private readonly log: NonNullable<TrustedProviderLoaderOptions["log"]>;
   private readonly watchEnabled: boolean;
   private readonly debounceMs: number;
+  private readonly allowlist: Set<string> | null;
   private readonly modules = new Map<string, TrustedProviderModuleState>();
   private generation = 0;
   private lastMarkerSignature = "";
@@ -108,6 +112,10 @@ export class TrustedProviderLoader {
     this.log = options.log ?? (() => {});
     this.watchEnabled = options.watch ?? true;
     this.debounceMs = options.debounceMs ?? 150;
+    const allow = (options.allowlist ?? []).map((item) => item.trim()).filter(Boolean);
+    this.allowlist = allow.length
+      ? new Set(allow.map((item) => (item.endsWith(".mjs") ? item : `${item}.mjs`)))
+      : null;
   }
 
   get directoryPath(): string {
@@ -119,6 +127,7 @@ export class TrustedProviderLoader {
     this.lastMarkerSignature = this.markerSignature();
     this.ensureDirectory();
     await this.loadAllModules();
+    this.writeStatusFile();
     this.startWatching();
   }
 
@@ -157,7 +166,24 @@ export class TrustedProviderLoader {
       await this.loadModule(file, true);
     }
     const loaded = [...this.modules.values()].filter((state) => state.state === "active").length;
+    this.writeStatusFile();
     this.log("info", `[trusted-context] reloaded ${loaded} module(s) from ${this.directory}`);
+  }
+
+  private writeStatusFile(): void {
+    try {
+      const payload = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        directory: this.directory,
+        watch: this.watchEnabled,
+        allowlist: this.allowlist ? [...this.allowlist] : null,
+        modules: this.status(),
+      };
+      writeFileSync(join(this.directory, TRUSTED_PROVIDER_STATUS_FILE), `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+    } catch (error) {
+      this.log("warn", `[trusted-context] cannot write status file: ${errorText(error)}`);
+    }
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -250,7 +276,13 @@ export class TrustedProviderLoader {
   private listModuleFiles(): string[] {
     try {
       return readdirSync(this.directory, { withFileTypes: true })
-        .filter((entry) => entry.isFile() && entry.name.endsWith(".mjs") && !entry.name.startsWith("."))
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name.endsWith(".mjs") &&
+            !entry.name.startsWith(".") &&
+            (!this.allowlist || this.allowlist.has(entry.name)),
+        )
         .map((entry) => entry.name)
         .sort();
     } catch (error) {
