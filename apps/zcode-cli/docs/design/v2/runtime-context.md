@@ -140,6 +140,35 @@ AgentRuntime.readRuntimeContext
 - 对旧桌面 Host（其 `session/readRuntimeContext` schema 不认识 `requestContext`）：RPC reader 带元数据首次失败时自动回退一次不带元数据的旧请求，并在本 reader 生命周期内记住；新 Host 首次即成功。因此只替换 `zcode.cjs` 时扩展 provider 仍能工作，但旧 Host 下扩展 provider 收不到 `requestContext`。
 - 生产 v1 只替换 agent bundle（`zcode.cjs`）；桌面 Host/extension-host 的 `requestContext` 透传需下一次完整桌面构建才生效。
 
+## 受信任进程内 provider 模块（平台 v1.1）
+
+- **来源目录**：默认 `~/.zcode/context-providers/`（可用 `ZCODE_CONTEXT_PROVIDERS_DIR` 覆盖）；仅加载目录直属的 `*.mjs`（跳过 `.` 开头与子目录）。目录在启动时若不存在会被创建为空目录。
+- **信任边界**：模块运行在 ZCode agent 进程内，拥有完整进程权限；只能由运维/开发者显式放置受信任文件，不是沙箱。非受信任第三方插件仍应使用扩展 RPC provider。
+- **模块契约**（ESM，默认导出对象或 `activate` 函数）：
+
+```js
+// ~/.zcode/context-providers/example.mjs
+export default {
+  async activate(ctx) {
+    ctx.registerProvider({
+      id: "example-context",
+      order: 50,
+      required: false,
+      evaluate: ({ requestContext }) => [
+        { name: "example_context", text: `本轮第 ${requestContext?.step ?? "?"} 步` },
+      ],
+    });
+    // 需要清理时可用：ctx.effect(() => () => cleanup())
+  },
+};
+```
+
+- 插件 id 固定为 `trusted:<文件名去 .mjs>`；provider id 必须在进程内全局唯一（与内置 `core-time-context` 冲突会使该模块激活失败）。内置 `time_context` 仍始终存在；模块 provider 默认 `order` 与同名 section 规则由 `InProcessContextHost` 处理（模块若声明 `time_context` 且 order 更小，可覆盖内置；undefined/0 在 100 之前）。
+- **激活失败隔离**：模块 import 失败/契约不合法/激活失败会记 warn 并跳过该模块，内置 `time_context` 与其它模块不受影响；`required: true` 的 provider 失败仍抛 `RequiredContextProviderError`，经 composite 向上 fail-closed。
+- **显式 reload**：向目录写入/更新 `.reload` 标记文件；bootstrap reader 在下一次 `read()` 前检查标记（mtime+size 签名），变化时卸载旧模块、以带 `?v=` 的缓存绕过 URL 重新 import 并激活全部 `.mjs`。仅修改模块文件不会自动生效；标记不存在/未变化不会 reload。没有 `.reload` 监听、没有文件 watcher（HMR 不在本版）。
+- 模块静态依赖仍按 Node ESM 缓存；只有入口文件带缓存绕过查询串，若模块依赖本地 helper，需要重新启动 ZCode 才能保证 helper 更新。reload 时若新模块 import 失败，上一次成功的旧实例会保留；若逻辑激活失败，旧实例已被 host 卸载（由 host.activate 语义决定），下一次 reload 可修复。
+- 诊断：`CoreNativeContextHandle.reload()` 可直接触发；`trustedProviders()` 返回当前模块状态（active/failed/error）。日志由 bootstrap logger 输出（加载/重载/失败）；没有独立 UI 状态面板。
+
 ## 错误与失败语义（Phase 3）
 
 - `null`：没有 provider、或本次没有 provider 给出数组结果 → 跳过本次，不清空旧快照。

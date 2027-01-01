@@ -11,6 +11,11 @@ import {
   RequiredContextProviderError,
   type RuntimeContextRequestContext,
 } from "@zcode/core";
+import {
+  resolveTrustedProvidersDirectory,
+  TrustedProviderLoader,
+  type TrustedProviderModuleState,
+} from "./trusted-provider-loader.js";
 
 type CoreSection = { name: string; text: string };
 
@@ -28,10 +33,17 @@ export type CoreNativeContextReader = (
 export interface CoreNativeContextOptions {
   env?: Record<string, string | undefined>;
   warn?: (message: string) => void;
+  /** 受信任 provider 模块目录；省略时取 ZCODE_CONTEXT_PROVIDERS_DIR 或 ~/.zcode/context-providers。 */
+  providersDir?: string;
+  log?: (level: "info" | "warn" | "error", message: string) => void;
 }
 
 export interface CoreNativeContextHandle {
   read: CoreNativeContextReader;
+  /** 显式重载受信任 provider 模块（等价于更新 .reload 标记后的下一次 read）。 */
+  reload(): Promise<void>;
+  /** 当前受信任模块状态（调试/测试用）。 */
+  trustedProviders(): TrustedProviderModuleState[];
   dispose(): Promise<void>;
 }
 
@@ -87,7 +99,11 @@ export async function createCoreNativeContextProvider(
   const host = new InProcessContextHost({
     defaultTimeoutMs: 250,
     log: (level, message) => {
-      if (level === "warn" || level === "error") options.warn?.(`[core-native-context] ${message}`);
+      if (level === "warn" || level === "error") {
+        options.warn?.(`[core-native-context] ${message}`);
+      } else {
+        options.log?.("info", `[core-native-context] ${message}`);
+      }
     },
   });
   const state = await host.activate("zcode-core-native", (ctx) => {
@@ -105,13 +121,34 @@ export async function createCoreNativeContextProvider(
     await host.dispose();
     return null;
   }
+  const log =
+    options.log ??
+    ((level: "info" | "warn" | "error", message: string) => {
+      if (level === "info") return;
+      options.warn?.(message);
+    });
+  const providersDir =
+    options.providersDir ??
+    resolveTrustedProvidersDirectory(options.env);
+  const loader = new TrustedProviderLoader({ host, directory: providersDir, log });
+  await loader.initialize();
   return {
-    read: (input) =>
-      host.read({
+    read: async (input) => {
+      try {
+        await loader.reloadIfRequested();
+      } catch (error) {
+        options.warn?.(
+          `[core-native-context] trusted provider reload failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      return host.read({
         sessionId: input.sessionId,
         ...(input.signal ? { signal: input.signal } : {}),
         ...(input.requestContext ? { requestContext: input.requestContext } : {}),
-      }),
+      });
+    },
+    reload: () => loader.reloadAll(),
+    trustedProviders: () => loader.status(),
     dispose: () => host.dispose(),
   };
 }

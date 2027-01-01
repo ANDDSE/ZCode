@@ -97,6 +97,11 @@ export async function createWorkspaceZCodeApp(
     : await createCoreNativeContextProvider({
         env: context.deps.env as Record<string, string | undefined> | undefined,
         warn: warnContext,
+        log: (level, message) => {
+          if (level === "info") context.logger?.info(message);
+          else if (level === "warn") context.logger?.warn(message);
+          else context.logger?.error(message);
+        },
       });
   const rpcRuntimeContextReader = createRuntimeContextReader(context);
   const readRuntimeContext =
