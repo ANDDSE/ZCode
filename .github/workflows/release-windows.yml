@@ -1,0 +1,65 @@
+name: Release Windows (OSS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_label:
+        description: "Optional label for the unsigned Windows build"
+        required: false
+        default: "oss-unsigned"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    name: Build Windows x64 installer (unsigned)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      ZCODE_ENV: production
+      ZCODE_PREVIEW_IDENTITY: "0"
+      ZCODE_FAST_PACKAGED_SOURCEMAP_SCRUB: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10.33.2"
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build desktop bundle and Windows installer
+        shell: pwsh
+        run: |
+          pnpm --filter @zcode/desktop run bundle -- --os win --arch x64
+
+      - name: Collect unsigned Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifact | Out-Null
+          Copy-Item -Path "packages/desktop/dist/ZCode-*.exe" -Destination artifact -Force
+          if (Test-Path "packages/desktop/dist/ZCode-*.exe.blockmap") { Copy-Item -Path "packages/desktop/dist/ZCode-*.exe.blockmap" -Destination artifact -Force }
+          if (Test-Path "packages/desktop/dist/latest.yml") { Copy-Item -Path "packages/desktop/dist/latest.yml" -Destination artifact -Force }
+          Get-ChildItem -Path artifact | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path artifact/SHA256SUMS -Encoding ascii
+          Get-ChildItem -Path artifact
+
+      - name: Upload unsigned build
+        uses: actions/upload-artifact@v4
+        with:
+          name: zcode-windows-x64-unsigned
+          path: artifact/*
+          if-no-files-found: error
+          retention-days: 14
