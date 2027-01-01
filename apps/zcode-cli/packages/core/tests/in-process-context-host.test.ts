@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { InProcessContextHost, type InProcessPluginContext } from "../src/runtime/helpers/in-process-context-host.js";
+import {
+  InProcessContextHost,
+  RequiredContextProviderError,
+  type InProcessPluginContext,
+} from "../src/runtime/helpers/in-process-context-host.js";
 
 describe("in-process context host spike", () => {
   it("evaluates providers each read in order and aggregates named sections", async () => {
@@ -36,6 +40,7 @@ describe("in-process context host spike", () => {
     await host.activate("required", (ctx) => {
       ctx.registerProvider({ id: "must", required: true, evaluate: () => { throw new Error("missing prerequisite"); } });
     });
+    await expect(host.read({ sessionId: "s" })).rejects.toBeInstanceOf(RequiredContextProviderError);
     await expect(host.read({ sessionId: "s" })).rejects.toThrow("required context provider must failed");
     await host.dispose();
   });

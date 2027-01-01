@@ -58,6 +58,21 @@ export interface InProcessProviderDiagnostic {
   error?: string;
 }
 
+/**
+ * required provider 失败的显式错误。core 读取端口只放行这一种错误（fail-closed），
+ * 可选 provider 的异常仍按跳过本次处理。导出给 bootstrap reader 与 core 识别。
+ */
+export class RequiredContextProviderError extends Error {
+  readonly code = "REQUIRED_CONTEXT_PROVIDER_FAILED";
+  readonly providerId: string;
+
+  constructor(providerId: string, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "RequiredContextProviderError";
+    this.providerId = providerId;
+  }
+}
+
 export interface InProcessContextHostOptions {
   defaultTimeoutMs?: number;
   log?: (level: "info" | "warn" | "error", message: string) => void;
@@ -295,14 +310,19 @@ export class InProcessContextHost {
     for (const result of results) {
       const registration = result.provider.registration;
       if (!result.ok) {
-        if (registration.required) throw new Error(`required context provider ${registration.id} failed: ${result.error}`);
+        if (registration.required) {
+          throw new RequiredContextProviderError(
+            registration.id,
+            `required context provider ${registration.id} failed: ${result.error}`,
+          );
+        }
         continue;
       }
       if (result.sections === null) continue;
       const duplicate = result.sections.find((section) => names.has(section.name));
       if (duplicate) {
         const message = `context provider ${registration.id} duplicated section ${duplicate.name}`;
-        if (registration.required) throw new Error(message);
+        if (registration.required) throw new RequiredContextProviderError(registration.id, message);
         this.log("warn", message);
         continue;
       }

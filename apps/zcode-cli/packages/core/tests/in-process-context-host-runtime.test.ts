@@ -100,12 +100,12 @@ describe("in-process context host + core projection", () => {
     await host.dispose();
   });
 
-  it("shows the current port still swallows a required-provider failure even with request metadata", async () => {
+  it("still swallows plain/optional provider failures even with request metadata", async () => {
     const seen: Array<Record<string, unknown>> = [];
     const runtime = createRuntime({
       readRuntimeContext: async (input) => {
         seen.push({ ...input });
-        throw new Error("required provider failed");
+        throw new Error("optional provider failed");
       },
     });
     await runtime.executeTurn("still runs");
@@ -122,5 +122,26 @@ describe("in-process context host + core projection", () => {
     });
     expect(contextEntries(runtime)).toHaveLength(0);
     expect(requests).toHaveLength(1);
+  });
+
+  it("fails closed before the model request when an in-process required provider fails", async () => {
+    const host = new InProcessContextHost();
+    await host.activate("required-native", (ctx) => {
+      ctx.registerProvider({
+        id: "must-have",
+        required: true,
+        evaluate: () => {
+          throw new Error("prerequisite missing");
+        },
+      });
+    });
+    const runtime = createRuntime({
+      readRuntimeContext: ({ sessionId: sid, requestContext }) =>
+        host.read({ sessionId: sid, ...(requestContext ? { requestContext } : {}) }),
+    });
+    await expect(runtime.executeTurn("blocked")).rejects.toThrow();
+    expect(requests).toHaveLength(0);
+    expect(contextEntries(runtime)).toHaveLength(0);
+    await host.dispose();
   });
 });

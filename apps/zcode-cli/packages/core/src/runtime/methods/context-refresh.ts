@@ -36,6 +36,7 @@ import { querySourceForTask } from "./turn-model-step-usage.js";
 import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
 import type { RuntimeContextRequestContext } from "../types.js";
+import { RequiredContextProviderError } from "../helpers/in-process-context-host.js";
 import { countContextPrefixMessages, traceContextToLogContext } from "../deps.js";
 import type { Model, OutputStylePromptConfig } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
@@ -427,6 +428,16 @@ async function readCurrentRuntimeContext(
     const entry = buildRuntimeContextAnnouncement(entries, sections);
     return entry ? [entry] : [];
   } catch (error) {
+    // 受信任 in-process provider 显式声明 required 时是 fail-closed：不吞掉，
+    // 让该请求在发出前失败；普通/可选 provider 的异常仍按跳过本次处理。
+    if (
+      error instanceof RequiredContextProviderError ||
+      (typeof error === "object" &&
+        error !== null &&
+        (error as { code?: unknown }).code === "REQUIRED_CONTEXT_PROVIDER_FAILED")
+    ) {
+      throw error;
+    }
     // 与模型请求同量级：只记 debug，正文不进日志。取消仍由调用方的 throwIfTurnAborted 处理。
     runtime.logger?.debug("Runtime context read skipped", {
       ...traceContextToLogContext(traceContext),

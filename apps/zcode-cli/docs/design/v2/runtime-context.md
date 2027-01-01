@@ -129,6 +129,18 @@ AgentRuntime.readRuntimeContext
 - 多个 provider 并行求值，按扩展注册顺序汇总 sections；单个 provider 的失败/超时/非法返回值跳过，其他 provider 不受影响。重复 section name 的 provider 结果整份跳过；全部 provider 都没有给出数组结果时返回 null。
 - 小谱 provider id 为 `aurabot`；真实 QQ 桥是 provider 的后端，不是核心状态的持有者。
 
+## 错误与失败语义（Phase 3）
+
+- `null`：没有 provider、或本次没有 provider 给出数组结果 → 跳过本次，不清空旧快照。
+- `[]`：provider 明确给出空 sections → 写 cleared（若历史中有快照）。
+- 可选 provider / 普通 provider 的任何异常、超时、非法结果：仍按“跳过本次”处理，旧快照保留。
+- **required（fail-closed）目前只对受信任 in-process provider 开放**：
+  - `InProcessProviderRegistration.required: true` 的 provider 失败、超时、结果非法或 section 重名时，host 抛 `RequiredContextProviderError`（`code: "REQUIRED_CONTEXT_PROVIDER_FAILED"`，带 `providerId`）；
+  - core `readCurrentRuntimeContext` 只放行这一类错误：直接抛出，turn 在发出模型请求前失败（不写快照、不继续请求）；其它异常仍只记 debug 跳过；
+  - 端口返回值仍是 `sections[] | null`，required 失败以带 code 的异常表达，不改变旧 RPC 兼容。
+- **扩展 provider 暂不支持 required**：extension-host 的 provider 异常仍被 registry 捕获后返回 `sections: null`，不会跨 RPC 传播 required 失败；后续若要开放，需要显式结果契约/协议字段，不能只靠吞异常。
+- 这也意味着 `readRuntimeContext` 的一次调用可能“成功但没有变化”“成功且清空”“失败但跳过”“required 失败并拒绝 turn”四种结果；调用方必须按上述规则处理，不能把所有空结果都当成失败。
+
 ## 测试要求
 
 1. 首次非空发一份；相同 sections 不写；名称相同但 text 变化/顺序变化发完整新快照；空 sections 发 cleared；从未有过且为空不写。
