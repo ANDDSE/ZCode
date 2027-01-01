@@ -44,6 +44,15 @@ export interface IExtensionsService {
   /** 执行扩展命令（例如点击 composer.status 条目）。作用域由 Window Host 校验。 */
   executeCommand(input: ExecuteCommandInput): Promise<void>;
   /**
+   * 原生运行时上下文 provider（桌面本机私有集成）：调用扩展命令读取当前 sections。
+   * 没有扩展宿主、没有 aurabot provider 命令、超时或返回值不合法时返回 null（CLI 跳过本次，
+   * 不等于清空）；空数组才是 provider 明确报告无上下文。
+   */
+  readRuntimeContext(input: {
+    sessionId: string;
+    requestContext?: import("@zcode/shared").RuntimeContextRequestContext;
+  }): Promise<readonly import("@zcode/shared").RuntimeContextSection[] | null>;
+  /**
    * composer.mention 的候选项（§16.6）：command 条目调扩展命令，tool 条目调 CLI plugins/mentionItems
    * （要会话，草稿用预热会话）。不设计取消：seq 原样带回，Renderer 只采用最新一次。错误折成结果里的码。
    */

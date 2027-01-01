@@ -1,4 +1,75 @@
-# ZCode
+# ZCode — OSS Fork
+
+> Community open-source fork of [zai-org/ZCode](https://github.com/zai-org/ZCode), based on **ZCode 4.2.0** (Apache-2.0).
+> This fork is **not affiliated with or endorsed by Z.ai** and is not the official ZCode distribution.
+> Maintainer: [@ANDDSE](https://github.com/ANDDSE)
+
+This fork keeps the upstream ZCode 4.2.0 application and adds a **core-managed runtime-context platform** for agent sessions — trusted in-process context providers, extension-provided runtime contexts with fail-closed required semantics, and ephemeral pre-step reminders — together with a reproducible Windows build/release pipeline.
+
+## Download
+
+- **Latest public release:** [v4.2.0-oss.1 — Windows x64 NSIS installer](https://github.com/ANDDSE/ZCode/releases/tag/v4.2.0-oss.1)
+- Verify the download against `SHA256SUMS` from the release page:
+  ```powershell
+  Get-FileHash .\ZCode-4.2.0-win-x64.exe -Algorithm SHA256
+  ```
+- **This initial release is unsigned.** Windows SmartScreen may show an "Unknown publisher" warning. A SignPath Foundation application has been submitted; if accepted, later releases will be signed by SignPath Foundation. See [Code signing policy](#code-signing-policy) and [docs/oss-fork/RELEASING.md](docs/oss-fork/RELEASING.md).
+
+## What is different from upstream
+
+- **Runtime context as a core capability:** `runtime_context` snapshots are built before each model request (core-native sections such as `time_context` plus provider sections) and persisted only when their content changes.
+- **Trusted in-process providers:** modules in `~/.zcode/context-providers/*.mjs` can register providers; the loader supports hot reload, an allowlist (`ZCODE_CONTEXT_PROVIDERS_ALLOW`), `.status.json` diagnostics and a `ZCODE_DISABLE_INPROCESS_CONTEXT=1` kill switch.
+- **Extension runtime contexts:** extensions can declare/register `runtimeContextProviders`; a provider can be `required` and fail closed when allowed by `ZCODE_REQUIRED_CONTEXT_PROVIDERS`.
+- **Pre-step reminders:** trusted modules can register `ctx.registerPreStepHook(...)`; reminders enter only the current model request as `pre_step` entries and are never written to history or replayed.
+- **Release/build hardening:** full electron-builder afterPack checks, a fast in-place `app.asar` sourcemap scrub (`ZCODE_FAST_PACKAGED_SOURCEMAP_SCRUB=1`), bsdtar-based Windows prebuilt extraction, and a GitHub Actions Windows x64 workflow.
+- **Docs:** [docs/oss-fork/OVERVIEW.md](docs/oss-fork/OVERVIEW.md) (architecture), [docs/oss-fork/RELEASING.md](docs/oss-fork/RELEASING.md), [CHANGELOG.md](CHANGELOG.md).
+
+## Repository layout and branches
+
+| Branch | Purpose |
+|---|---|
+| `main` | Integration line (default): upstream history plus the fork's current changes. |
+| `oss/signpath-v4.2.0` | Detailed development history for the v4.2.0 OSS line; the release branch referenced by the SignPath application. |
+| `feat/ui-plugin` | Upstream branch (not maintained by this fork). |
+
+Release `v4.2.0-oss.1` is tagged at commit `4408bbb` (docs/policy commit on the fork line); the current fork branch head is `e93cea1` (includes CI fixes). See [CHANGELOG.md](CHANGELOG.md) for details.
+
+## Build from source (Windows x64)
+
+Requirements: Windows x64, Node.js **24.14.0**, pnpm **10.33.2**, Git, Visual Studio 2022 C++ build tools (the runtime host uses CMake with the VS 2022 generator).
+
+```powershell
+pnpm install --frozen-lockfile
+$env:ZCODE_ENV = 'production'
+$env:ZCODE_PREVIEW_IDENTITY = '0'
+$env:ZCODE_FAST_PACKAGED_SOURCEMAP_SCRUB = '1'
+pnpm --filter @zcode/desktop run bundle -- --os win --arch x64
+```
+
+The installer is written to `packages/desktop/dist/`. The same build runs in [`.github/workflows/release-windows.yml`](.github/workflows/release-windows.yml) on a GitHub-hosted `windows-2022` runner and uploads the unsigned artifact `zcode-windows-x64-unsigned`. More detail: [docs/oss-fork/RELEASING.md](docs/oss-fork/RELEASING.md). Upstream development and packaging documentation follows below.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- [Code signing policy](./CODE_SIGNING_POLICY.md) — signing scope, Authors/Reviewers/Approvers and approval process
+- [Privacy policy](./PRIVACY.md)
+- Current status: **unsigned**; SignPath Foundation review pending. Signed releases will show **SignPath Foundation** as publisher.
+
+## Contributing and security
+
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — issues, pull requests, branches and test expectations
+- [SECURITY.md](./SECURITY.md) — private vulnerability reporting
+- [CHANGELOG.md](./CHANGELOG.md) — fork changes per release
+- Issues are enabled for bug reports and feature requests. All contributors need MFA on GitHub.
+
+## License and upstream
+
+Distributed under the Apache License 2.0, the same license as upstream ZCode. See [LICENSE](./LICENSE). Upstream copyright and attribution remain with their respective authors. This repository is a derivative fork of [zai-org/ZCode](https://github.com/zai-org/ZCode); the original upstream README is preserved below.
+
+---
+
+# Upstream ZCode README (v4.2.0)
 
 <div align="center">
   <img src="public/logo/icons/1024x1024.png" alt="ZCode" width="128" height="128" />

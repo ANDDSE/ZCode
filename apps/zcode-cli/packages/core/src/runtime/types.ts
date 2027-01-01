@@ -29,7 +29,7 @@ import type {
 } from "@zcode/contracts";
 import type { ZCodeProviderAccountAccess } from "@zcode/shared";
 import type { EffectiveModelSelectionResolver } from "@zcode/shared/model-selection";
-import type { RuntimeMessageEntry } from "../agent/message-history.js";
+import type { RuntimeContextSection, RuntimeMessageEntry } from "../agent/message-history.js";
 import type { ProviderToolRound } from "./provider-tool-rounds/contract.js";
 import type {
   CompactPhase,
@@ -373,6 +373,22 @@ export interface MemoryRuntimeConfig {
 
 export type McpStartupPolicy = "blocking" | "background";
 
+/** 只读请求元信息：传给 runtime-context provider，用于按步骤/模型决定上下文。 */
+export interface RuntimeContextRequestContext {
+  /** 当前 turn 的稳定 id（ZCode 用字符串 TurnId，与 DSH 的数字 turn 不同）。 */
+  turnId: string;
+  /** 当前模型请求在本 turn 内的 1-based 序号。 */
+  step: number;
+  modelSelection: { providerId: string; modelId: string };
+}
+
+/** 受信任 in-process pre-step hook 返回的临时提醒；只进入本次模型请求，不写会话历史。 */
+export interface RuntimePreStepMessage {
+  /** 可选来源/诊断 id；不参与模型可见正文。 */
+  id?: string;
+  text: string;
+}
+
 export interface AgentRuntimeDeps {
   /** 只读目录入口；必须同步读取内存，不在请求收集阶段进行 I/O。 */
   getAgentDefinitions?: GetAgentDefinitions;
@@ -396,6 +412,29 @@ export interface AgentRuntimeDeps {
     signal?: AbortSignal;
     traceContext: TraceContext;
   }) => Promise<string | null>;
+  /**
+   * 原生运行时上下文 provider：每个模型请求前读取当前 sections。
+   * null 表示 Host 不支持或当前无 provider（跳过，不改变已公告快照）；
+   * [] 表示明确无上下文（若历史有快照则写 cleared）；reject/timeout 由 core 跳过本次。
+   */
+  readRuntimeContext?: (input: {
+    sessionId: SessionId;
+    signal?: AbortSignal;
+    traceContext: TraceContext;
+    /** 只读请求元信息：当前 turn、1-based model step、当前模型选择。 */
+    requestContext?: RuntimeContextRequestContext;
+  }) => Promise<readonly RuntimeContextSection[] | null>;
+  /**
+   * 受信任 in-process pre-step hooks：每次模型请求前求值，返回**仅本次请求**可见的临时提醒。
+   * 这些提醒不写入会话历史（与 runtime_context 快照不同）；null/[] 表示本次无临时消息。
+   * 读取异常由 core 跳过本次，不影响模型请求。
+   */
+  readPreStepMessages?: (input: {
+    sessionId: SessionId;
+    signal?: AbortSignal;
+    traceContext: TraceContext;
+    requestContext?: RuntimeContextRequestContext;
+  }) => Promise<readonly RuntimePreStepMessage[] | null>;
   permissionService?: PermissionService;
   permissionBroker?: PermissionBrokerPort;
   toolScheduler?: ToolScheduler;

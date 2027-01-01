@@ -29,6 +29,9 @@ import {
 } from "@zcode/shared/conversation-telemetry";
 import { resolveWorkspaceTelemetryDetail, type RendererTelemetryEventPayload } from "@zcode/shared";
 import { isAuxiliarySessionKind } from "@zcode/shared";
+import {
+  requiredContextProviderFailureFromError,
+} from "@zcode/shared/extension-host";
 import { createAppControlReverseRpc } from "#src/app-control/index.js";
 import type { AppControlService } from "#src/app-control/contract.js";
 import { SessionControlError } from "@zcode/session-control/contracts";
@@ -97,6 +100,10 @@ import {
   subagentRuntimeConfigSchema,
   zcodeSubagentsReadRuntimeConfigParamsSchema,
   zcodeSessionReadReplyLanguageParamsSchema,
+  zcodeSessionReadRuntimeContextParamsSchema,
+  zcodeSessionReadRuntimeContextResultSchema,
+  type RuntimeContextRequestContext,
+  type RuntimeContextSection,
   type SubagentRuntimeConfig,
   ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
   formatLogPrefix,
@@ -1169,6 +1176,14 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
    * 只有 Desktop Host 注入（值由 Main 持有并推送）；未注入的 Host（远端、Web）回答 null。
    */
   resolveReplyLanguage?: () => string | null;
+  /**
+   * 原生运行时上下文 provider：读取当前 sections，应答 CLI 的 session/readRuntimeContext。
+   * 仅在桌面本机 Host 注入；未注入/扩展不可用时回答 null（CLI 跳过本次，不清空）。
+   */
+  resolveRuntimeContext?: (
+    sessionId: string,
+    requestContext?: RuntimeContextRequestContext,
+  ) => Promise<readonly RuntimeContextSection[] | null>;
   sessionRuntimePreferencesAuthority?: "local" | "external";
   prepareProjectExecution?: (
     projectId: string,
@@ -3015,6 +3030,47 @@ export function createZCodeAgentService(
           void client
             .respond(request.id, { language: options?.resolveReplyLanguage?.() ?? null })
             .catch(() => {});
+          return;
+        }
+        // 原生运行时上下文：Host 只做路由和校验；provider 的求值/失败语义由扩展与 CLI core 处理。
+        if (request.method === zcodeProtocolMethods.sessionReadRuntimeContext) {
+          const parsed = zcodeSessionReadRuntimeContextParamsSchema.safeParse(request.params);
+          if (!parsed.success) {
+            void client
+              .respondError(request.id, {
+                code: -32602,
+                message: "Invalid runtime context request",
+              })
+              .catch(() => {});
+            return;
+          }
+          const resolve = options?.resolveRuntimeContext;
+          if (!resolve) {
+            void client.respond(request.id, { sections: null }).catch(() => {});
+            return;
+          }
+          void resolve(parsed.data.sessionId, parsed.data.requestContext)
+            .then((sections) => {
+              const checked = zcodeSessionReadRuntimeContextResultSchema.safeParse({
+                sections: sections ?? null,
+              });
+              return client.respond(
+                request.id,
+                checked.success ? checked.data : { sections: null },
+              );
+            })
+            .catch((error) => {
+              const failure = requiredContextProviderFailureFromError(error);
+              if (failure) {
+                return client
+                  .respond(request.id, {
+                    sections: null,
+                    requiredFailure: failure,
+                  })
+                  .catch(() => {});
+              }
+              return client.respond(request.id, { sections: null }).catch(() => {});
+            });
           return;
         }
         // App 控制反向请求不带 sessionId/workspace 顶层字段；共享 CLI 的路由守卫会误拒它。

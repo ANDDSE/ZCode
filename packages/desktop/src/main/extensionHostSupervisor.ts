@@ -54,6 +54,8 @@ export const EXTENSION_HOST_ENV_ALLOWLIST = [
   "APPDATA",
   "LOCALAPPDATA",
   "NODE_ENV",
+  // 受控 extension required provider 准入列表；必须透传到 extension-host 进程，否则 registry 读不到。
+  "ZCODE_REQUIRED_CONTEXT_PROVIDERS",
 ] as const;
 
 const PROXY_ENV_KEYS = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] as const;

@@ -43,9 +43,15 @@ import {
   type ExtensionWindowToMainMessage,
   type IExtensionHostChannel,
   type MainToExtensionWindowMessage,
+  RequiredRuntimeContextProviderError,
+  isRequiredRuntimeContextProviderError,
   type StaticPlugin,
 } from "@zcode/shared/extension-host";
 import type { PluginSandboxHandle, PluginSandboxRegisterInput } from "@zcode/shared/mcp-apps";
+import {
+  runtimeContextSectionsSchema,
+  type RuntimeContextSection,
+} from "@zcode/shared";
 import type { IPluginManagementService } from "#src/plugins/pluginManagement.js";
 import type { IModelSelectionService } from "#src/model-provider/providerFacadeServices.js";
 import type { PluginMutationSucceededEvent } from "#src/plugins/pluginManagementService.js";
@@ -519,6 +525,36 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
       const target = connection;
       if (!target) throw new Error("extension host is not connected");
       await target.host.executeCommand(parsed);
+    },
+    async readRuntimeContext(input): Promise<readonly RuntimeContextSection[] | null> {
+      const target = connection;
+      if (!target) return null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const value = await Promise.race([
+          target.host.readRuntimeContext({
+            sessionId: input.sessionId,
+            ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+          }),
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), 2_800);
+            timer.unref?.();
+          }),
+        ]);
+        if (value?.failure?.required) {
+          throw new RequiredRuntimeContextProviderError(value.failure.providerId, value.failure.message);
+        }
+        const raw = value?.sections;
+        if (raw === null) return null;
+        const parsed = runtimeContextSectionsSchema.safeParse(raw);
+        return parsed.success ? parsed.data : null;
+      } catch (error) {
+        if (isRequiredRuntimeContextProviderError(error)) throw error;
+        // 扩展进程断开、命令失败或超时都只是暂不可用；不清空 core 已保留的快照。
+        return null;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
     },
     provideMentionItems: (input) =>
       provideMentionItems(provideMentionItemsInputSchema.parse(input)),

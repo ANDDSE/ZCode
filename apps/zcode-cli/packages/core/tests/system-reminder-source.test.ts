@@ -13,6 +13,7 @@ import {
 const EXPECTED_SOURCES = [
   "context_prefix",
   "session_context",
+  "runtime_context",
   "environment",
   "model",
   "output_style_instructions",
@@ -53,6 +54,7 @@ const EXPECTED_SOURCES = [
   "model_anomaly",
   "prompt_attachment",
   "diagnostics",
+  "pre_step",
 ] as const satisfies readonly SystemReminderSource[];
 
 function expectExactlyOneSystemReminderWrapper(reminder: string): void {
@@ -69,6 +71,7 @@ describe("system reminder source descriptors", () => {
     expect(SYSTEM_REMINDER_PERSISTED_SOURCES).toEqual([
       "context_prefix",
       "session_context",
+      "runtime_context",
       "environment",
       "model",
       "output_style_instructions",
@@ -111,6 +114,7 @@ describe("system reminder source descriptors", () => {
       "model_anomaly",
       "prompt_attachment",
       "diagnostics",
+      "pre_step",
     ]);
 
     const groupedSources = [
@@ -173,6 +177,7 @@ describe("system reminder source descriptors", () => {
       "gen_ui_state",
       "context_prefix",
       "session_context",
+      "runtime_context",
       "conversation_fork",
       "selection_side_chat",
       "target_continuation",

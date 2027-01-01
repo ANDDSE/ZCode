@@ -39,14 +39,14 @@ export function extractPrebuiltArchive({ archivePath, archiveExt, extractDir, cw
   mkdirSync(extractDir, { recursive: true });
   if (archiveExt === "zip") {
     if (process.platform === "win32") {
-      runCommand("powershell.exe", [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        `Expand-Archive -LiteralPath '${archivePath.replaceAll("'", "''")}' -DestinationPath '${extractDir.replaceAll("'", "''")}' -Force`,
-      ]);
+      // Windows 自带 bsdtar 可直接解 zip；不走 powershell.exe Expand-Archive，
+      // 避免 Windows PowerShell 5.1 在部分 runner 上错误加载 pwsh 7 的 Archive 模块后失败。
+      const tarCwd = cwd ?? process.cwd();
+      runCommand(
+        "tar.exe",
+        ["-xf", resolveTarArchiveArg(archivePath, tarCwd), "-C", toTarPosixPath(extractDir)],
+        { cwd: tarCwd },
+      );
       return;
     }
 

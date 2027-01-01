@@ -106,6 +106,8 @@ export interface AgentRuntimeInternal
   modelIoDir?: string;
   providerRuntimeHeadersPort?: ProviderRuntimeHeadersPort;
   readReplyLanguage?: AgentRuntimeDeps["readReplyLanguage"];
+  readRuntimeContext?: AgentRuntimeDeps["readRuntimeContext"];
+  readPreStepMessages?: AgentRuntimeDeps["readPreStepMessages"];
   browserControlPort?: AgentRuntimeDeps["browserControlPort"];
   modelRequestAdmission?: AgentRuntimeDeps["modelRequestAdmission"];
   sessionModelSelection: ModelSelection | undefined;

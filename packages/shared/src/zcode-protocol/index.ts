@@ -2182,6 +2182,73 @@ export const zcodeSessionReadReplyLanguageResultSchema = z
   .object({ language: replyLanguageSchema.nullable() })
   .strict();
 
+// 原生运行时上下文：CLI 每个模型请求前向 Host 读取 provider 当前 sections。
+// sections:null = Host/扩展不支持或暂时无 provider（跳过本次，不等于清空）；[] = 明确无上下文。
+export const ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS = 3_500;
+export const RUNTIME_CONTEXT_SECTION_NAME_MAX_LENGTH = 128;
+export const RUNTIME_CONTEXT_SECTION_TEXT_MAX_LENGTH = 32_000;
+export const RUNTIME_CONTEXT_SECTIONS_MAX_COUNT = 64;
+export const RUNTIME_CONTEXT_TOTAL_TEXT_MAX_LENGTH = 64_000;
+export const runtimeContextSectionSchema = z
+  .object({
+    name: z.string().trim().min(1).max(RUNTIME_CONTEXT_SECTION_NAME_MAX_LENGTH),
+    text: z.string().trim().min(1).max(RUNTIME_CONTEXT_SECTION_TEXT_MAX_LENGTH),
+  })
+  .strict();
+export const runtimeContextSectionsSchema = z
+  .array(runtimeContextSectionSchema)
+  .max(RUNTIME_CONTEXT_SECTIONS_MAX_COUNT)
+  .superRefine((sections, ctx) => {
+    const names = new Set<string>();
+    let total = 0;
+    for (const [index, section] of sections.entries()) {
+      if (names.has(section.name)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index, "name"],
+          message: "Runtime context section names must be unique",
+        });
+      }
+      names.add(section.name);
+      total += section.text.length;
+    }
+    if (total > RUNTIME_CONTEXT_TOTAL_TEXT_MAX_LENGTH) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Runtime context text is too long",
+      });
+    }
+  });
+export type RuntimeContextSection = z.infer<typeof runtimeContextSectionSchema>;
+export const runtimeContextRequestContextSchema = z
+  .object({
+    turnId: nonEmptyString,
+    step: z.number().int().positive(),
+    modelSelection: z
+      .object({ providerId: nonEmptyString, modelId: nonEmptyString })
+      .strict(),
+  })
+  .strict();
+export type RuntimeContextRequestContext = z.infer<typeof runtimeContextRequestContextSchema>;
+export const zcodeSessionReadRuntimeContextParamsSchema = z
+  .object({
+    sessionId: nonEmptyString,
+    requestContext: runtimeContextRequestContextSchema.optional(),
+  })
+  .strict();
+export const zcodeSessionReadRuntimeContextResultSchema = z
+  .object({
+    sections: runtimeContextSectionsSchema.nullable(),
+    /** v4：受控 required extension provider 失败；旧 Host/旧 CLI 可忽略此可选字段。 */
+    requiredFailure: z
+      .strictObject({
+        providerId: z.string().min(1),
+        message: z.string().min(1),
+      })
+      .optional(),
+  })
+  .strict();
+
 export const ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS = 15_000;
 
 export const zcodeSessionRequestRuntimePreferencesParamsSchema = z
@@ -4437,6 +4504,7 @@ export const zcodeProtocolMethods = {
   sessionRequestRuntimePreferences: "session/requestRuntimePreferences",
   subagentsReadRuntimeConfig: "subagents/readRuntimeConfig",
   sessionReadReplyLanguage: "session/readReplyLanguage",
+  sessionReadRuntimeContext: "session/readRuntimeContext",
   sessionRead: "session/read",
   sessionMessages: "session/messages",
   sessionEvents: "session/events",

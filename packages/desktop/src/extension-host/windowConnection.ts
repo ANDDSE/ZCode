@@ -14,7 +14,9 @@ import {
   closeViewInputSchema,
   commandInvocationSchema,
   extensionDeclarationsSchema,
+  encodeRequiredContextProviderError,
   openViewInputSchema,
+  type RuntimeContextProviderResult,
   viewRequestInputSchema,
   type ContributionMessage,
   type IExtensionHostChannel,
@@ -60,6 +62,17 @@ export function connectWindowHost(params: {
     setDeclarations: (declarations) =>
       params.registry.setDeclarations(extensionDeclarationsSchema.parse(declarations)),
     executeCommand: (input) => params.registry.executeCommand(commandInvocationSchema.parse(input)),
+    readRuntimeContext: async (input): Promise<RuntimeContextProviderResult> => {
+      const result = await params.registry.readRuntimeContext(input);
+      if (result.failure?.required) {
+        // 不能只靠结构化 failure 字段：RPC/旧链路可能只保留错误文本，因此这里显式抛带前缀的
+        // Error，让 windowHostExtensions 与 zcodeAgentService 都能还原 required 失败。
+        throw new Error(
+          encodeRequiredContextProviderError(result.failure.providerId, result.failure.message),
+        );
+      }
+      return result;
+    },
     // 新连上的一方先收一份快照，再收增量。
     onDynamicContributions: () =>
       ((listener: (message: ContributionMessage) => void) => {

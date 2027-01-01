@@ -1,0 +1,9 @@
+# Default owners for this fork
+* @ANDDSE
+
+# Code signing, privacy and release files
+/CODE_SIGNING_POLICY.md @ANDDSE
+/PRIVACY.md @ANDDSE
+/SECURITY.md @ANDDSE
+/.github/workflows/ @ANDDSE
+/docs/oss-fork/ @ANDDSE

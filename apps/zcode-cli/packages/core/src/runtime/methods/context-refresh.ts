@@ -22,6 +22,7 @@ import {
 import {
   systemReminderAttachmentEntry,
   type RuntimeAttachmentEntry,
+  type RuntimeContextSection,
 } from "../../agent/message-history.js";
 import {
   buildDateChangeReminderBody,
@@ -34,6 +35,8 @@ import {
 import { querySourceForTask } from "./turn-model-step-usage.js";
 import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
+import type { RuntimeContextRequestContext } from "../types.js";
+import { RequiredContextProviderError } from "../helpers/in-process-context-host.js";
 import { countContextPrefixMessages, traceContextToLogContext } from "../deps.js";
 import type { Model, OutputStylePromptConfig } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
@@ -47,6 +50,7 @@ import { promptSnapshotFor } from "../helpers/prompt-snapshot.js";
 import { resolveGenUiOutputDirectory } from "../helpers/gen-ui-output.js";
 import { collectSkillsListingAttachment } from "../../skills/listing.js";
 import { currentSkillCatalog } from "./context.js";
+import { buildRuntimeContextAnnouncement } from "../helpers/runtime-context.js";
 
 export function rebuildContextPrefix(
   runtime: AgentRuntimeInternal,
@@ -375,7 +379,8 @@ export async function appendRequestAnnouncements(
   state: TurnRequestState,
   traceContext: TraceContext,
   signal?: AbortSignal,
-): Promise<void> {
+  requestContext?: RuntimeContextRequestContext,
+): Promise<RuntimeAttachmentEntry[]> {
   const sessionContext = await resolveSessionContextAnnouncement(
     runtime,
     state.entries,
@@ -383,12 +388,101 @@ export async function appendRequestAnnouncements(
     traceContext,
     signal,
   );
+  const runtimeContext = await readCurrentRuntimeContext(
+    runtime,
+    state.entries,
+    traceContext,
+    signal,
+    requestContext,
+  );
+  throwIfTurnAborted(signal);
   await persistAnnouncements(
     runtime,
     state,
-    buildRequestAnnouncements(runtime, state.entries, sessionContext),
+    [...buildRequestAnnouncements(runtime, state.entries, sessionContext), ...runtimeContext],
     traceContext,
   );
+  // pre-step hooks 只产出当前请求的临时提醒，不写入 state/history；由调用方拼到 requestEntries。
+  return readCurrentPreStepMessages(runtime, traceContext, signal, requestContext);
+}
+
+/**
+ * 受信任 in-process pre-step hooks：每次请求前求值，返回临时 reminder 条目。
+ * 不持久化、不参与 runtime_context 快照/去重；读取失败仅 debug 跳过本次。
+ */
+async function readCurrentPreStepMessages(
+  runtime: AgentRuntimeInternal,
+  traceContext: TraceContext,
+  signal?: AbortSignal,
+  requestContext?: RuntimeContextRequestContext,
+): Promise<RuntimeAttachmentEntry[]> {
+  const read = runtime.readPreStepMessages;
+  if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return [];
+  try {
+    const messages = await read({
+      sessionId: runtime.sessionId,
+      signal,
+      traceContext,
+      ...(requestContext ? { requestContext } : {}),
+    });
+    if (!messages?.length) return [];
+    return messages
+      .filter((message) => typeof message.text === "string" && message.text.trim().length > 0)
+      .map((message) => systemReminderAttachmentEntry("pre_step", message.text));
+  } catch (error) {
+    runtime.logger?.debug("Pre-step hooks skipped", {
+      ...traceContextToLogContext(traceContext),
+      event: "runtime_pre_step.skipped",
+      module: "core.runtime",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
+}
+
+/**
+ * 每次模型请求前向 Host/provider 读当前运行时上下文，并与活动历史里的最后一份快照比较。
+ * null 与读取异常都只跳过本次，不当作清空；每次请求只读一次，不缓存。
+ */
+async function readCurrentRuntimeContext(
+  runtime: AgentRuntimeInternal,
+  entries: readonly RuntimeMessageEntry[],
+  traceContext: TraceContext,
+  signal?: AbortSignal,
+  requestContext?: RuntimeContextRequestContext,
+): Promise<RuntimeAttachmentEntry[]> {
+  const read = runtime.readRuntimeContext;
+  if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return [];
+  try {
+    const sections: readonly RuntimeContextSection[] | null = await read({
+      sessionId: runtime.sessionId,
+      signal,
+      traceContext,
+      ...(requestContext ? { requestContext } : {}),
+    });
+    if (sections === null) return [];
+    const entry = buildRuntimeContextAnnouncement(entries, sections);
+    return entry ? [entry] : [];
+  } catch (error) {
+    // 受信任 in-process provider 显式声明 required 时是 fail-closed：不吞掉，
+    // 让该请求在发出前失败；普通/可选 provider 的异常仍按跳过本次处理。
+    if (
+      error instanceof RequiredContextProviderError ||
+      (typeof error === "object" &&
+        error !== null &&
+        (error as { code?: unknown }).code === "REQUIRED_CONTEXT_PROVIDER_FAILED")
+    ) {
+      throw error;
+    }
+    // 与模型请求同量级：只记 debug，正文不进日志。取消仍由调用方的 throwIfTurnAborted 处理。
+    runtime.logger?.debug("Runtime context read skipped", {
+      ...traceContextToLogContext(traceContext),
+      event: "runtime_context.read_skipped",
+      module: "core.runtime",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+    return [];
+  }
 }
 
 /**

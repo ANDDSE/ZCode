@@ -487,18 +487,19 @@ async function stripPackagedSourcemapReferences(context) {
     runAsarCommand,
     runTimedSync,
     runTimedAsync,
-    replaceAppAsarFromStaging: ({ sourceDir, appAsarPath }) =>
+  replaceAppAsarFromStaging: ({ sourceDir, appAsarPath }) =>
       replaceAppAsarFromStaging({
         sourceDir,
         appAsarPath,
         targetPlatformKey: targetPlatform.key,
         runAsarCommand,
       }),
-    pruneStagingDirectory:
+  pruneStagingDirectory:
       targetPlatform.key === "win32-x64" &&
       process.env.ZCODE_PRUNE_PACKAGED_PLATFORM_DEPENDENCIES === "1"
-        ? (stagingDir) => pruneIncompatiblePlatformPackages(stagingDir, targetPlatform)
-        : null,
+  ? (stagingDir) => pruneIncompatiblePlatformPackages(stagingDir, targetPlatform)
+  : null,
+  fastInPlace: process.env.ZCODE_FAST_PACKAGED_SOURCEMAP_SCRUB === "1",
   });
 }
 

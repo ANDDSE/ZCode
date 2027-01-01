@@ -1,11 +1,14 @@
 /* eslint-disable max-lines -- workspace 模型协议与兼容请求处理仍集中在本文件。 */
 import { createInMemorySessionEventStore } from "@zcode/adapters/storage";
 import type { ModelSelection } from "@zcode/contracts";
+import { RequiredContextProviderError } from "@zcode/core";
 import {
   ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS,
+  ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
   zcodeProtocolMethods,
   zcodeProviderTestModelConnectivityParamsSchema,
   zcodeSessionReadReplyLanguageResultSchema,
+  zcodeSessionReadRuntimeContextResultSchema,
   zcodeWorkspaceReadPresentationParamsSchema,
   type ZCodeWorkspaceRef,
 } from "@zcode/shared";
@@ -20,6 +23,10 @@ import {
 import { createProviderRuntimeHeadersPort } from "./provider-runtime-headers.js";
 import { offPeakLifecycleNotificationSchema } from "@zcode/shared";
 import { V4_NOTIFICATIONS } from "@zcode/shared/zcode-protocol-v4";
+import {
+  createCompositeRuntimeContextReader,
+  createCoreNativeContextProvider,
+} from "./core-native-context.js";
 
 export async function readWorkspacePresentation(
   context: ZCodeProtocolAgentServerContext,
@@ -83,6 +90,37 @@ export async function createWorkspaceZCodeApp(
   const providerRuntimeHeadersPort =
     options.providerRuntimeHeadersPort ?? createProviderRuntimeHeadersPort(context, workspace);
   const readReplyLanguage = options.readReplyLanguage ?? createReplyLanguageReader(context);
+  // 进程内上下文平台 v1：core-native provider 与扩展 RPC provider 合并；
+  // 默认启用，ZCODE_DISABLE_INPROCESS_CONTEXT=1 或激活失败时退回 RPC-only。
+  const warnContext = (message: string) => context.logger?.warn(message);
+  const coreNativeContext = options.readRuntimeContext
+    ? null
+    : await createCoreNativeContextProvider({
+        env: context.deps.env as Record<string, string | undefined> | undefined,
+        warn: warnContext,
+        log: (level, message) => {
+          if (level === "info") context.logger?.info(message);
+          else if (level === "warn") context.logger?.warn(message);
+          else context.logger?.error(message);
+        },
+      });
+  const rpcRuntimeContextReader = createRuntimeContextReader(context);
+  const readRuntimeContext =
+    options.readRuntimeContext ??
+    (coreNativeContext
+      ? createCompositeRuntimeContextReader({
+          coreNative: coreNativeContext,
+          rpc: (input) => rpcRuntimeContextReader(input as Parameters<typeof rpcRuntimeContextReader>[0]),
+          warn: warnContext,
+        })
+      : rpcRuntimeContextReader);
+  // pre-step 目前只支持受信任 in-process 模块；没有扩展 RPC 实现（避免把临时提醒落盘/跨进程）。
+  const readPreStepMessages =
+    options.readPreStepMessages ??
+    (coreNativeContext
+      ? (input: Parameters<NonNullable<ZCodeAppOptions["readPreStepMessages"]>>[0]) =>
+          coreNativeContext.preStep(input as Parameters<typeof coreNativeContext.preStep>[0])
+      : undefined);
   return context.deps.createZCodeApp({
     ...options,
     // Hook Trust 等对外字段用会话所属 workspace 的 key；受管 worktree 会话 = 项目 key。
@@ -96,6 +134,8 @@ export async function createWorkspaceZCodeApp(
     platform: context.deps.platform,
     providerRuntimeHeadersPort,
     readReplyLanguage,
+    readRuntimeContext,
+    ...(readPreStepMessages ? { readPreStepMessages } : {}),
     runtimeConfig: {
       ...options.runtimeConfig,
       // createZCodeApp 会把 workingDirectory 规范化为执行 cwd。把协议入口的
@@ -158,5 +198,47 @@ function createReplyLanguageReader(
       },
     );
     return result.language;
+  };
+}
+
+/**
+ * 每次模型请求前的原生运行时上下文读取（session/readRuntimeContext）。
+ * Host/扩展 provider 不可用时由 Host 回答 sections:null；读取失败原样抛出，由 core 跳过本次。
+ */
+function createRuntimeContextReader(
+  context: ZCodeProtocolAgentServerContext,
+): NonNullable<ZCodeAppOptions["readRuntimeContext"]> {
+  // 旧桌面 Host 的 schema 可能还不接受 requestContext。带元数据首次失败时回退一次
+  // 不带元数据的旧请求，并在本 reader 生命周期内记住；新 Host 首次即成功。
+  let hostSupportsRequestContext = true;
+  return async ({ sessionId, signal, traceContext, requestContext }) => {
+    const request = (params: { sessionId: string; requestContext?: typeof requestContext }) =>
+      context.requestClient(
+        zcodeProtocolMethods.sessionReadRuntimeContext,
+        params,
+        zcodeSessionReadRuntimeContextResultSchema,
+        {
+          signal,
+          trace: protocolTraceFromTraceContext(traceContext),
+          timeoutMs: ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
+        },
+      );
+    let result: Awaited<ReturnType<typeof request>> | undefined;
+    if (requestContext && hostSupportsRequestContext) {
+      try {
+        result = await request({ sessionId, requestContext });
+      } catch {
+        hostSupportsRequestContext = false;
+      }
+    }
+    // 旧 Host 不认识 requestContext 时回退；requiredFailure 是正常响应字段，不参与回退。
+    if (!result) result = await request({ sessionId });
+    if (result.requiredFailure) {
+      throw new RequiredContextProviderError(
+        result.requiredFailure.providerId,
+        result.requiredFailure.message,
+      );
+    }
+    return result.sections;
   };
 }

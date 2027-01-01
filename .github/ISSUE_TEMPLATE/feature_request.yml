@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an improvement for the fork
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem would this solve? Who benefits?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: How should it work? Any alternatives considered?
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope / notes
+      description: Does it affect signing, release process, trusted provider API, privacy or compatibility with upstream?
+    validations:
+      required: false

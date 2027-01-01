@@ -195,6 +195,8 @@ export type {
   PromptAdmissionOptions,
   PromptAdmissionReceipt,
   ProviderRuntimeHeadersPort,
+  RuntimeContextRequestContext,
+  RuntimePreStepMessage,
   ResumeSessionOptions,
   ResumeSessionResult,
   StartSavedWorkflowRunResult,
@@ -231,3 +233,20 @@ export type {
 export { LogLevel, SessionEventType } from "@zcode/contracts";
 
 export { normalizeGenUiInput } from "./agent/message-history.js";
+
+// Phase 1 in-process runtime-context host (spike; wired behind an env flag in bootstrap).
+export {
+  InProcessContextHost,
+  RequiredContextProviderError,
+} from "./runtime/helpers/in-process-context-host.js";
+export type {
+  InProcessContextHostOptions,
+  InProcessPluginContext,
+  InProcessPluginSetup,
+  InProcessProviderContext,
+  InProcessProviderDiagnostic,
+  InProcessProviderEvaluator,
+  InProcessProviderRegistration,
+  InProcessProviderResult,
+  InProcessProviderState,
+} from "./runtime/helpers/in-process-context-host.js";

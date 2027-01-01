@@ -5,6 +5,8 @@ import {
   ExtensionError,
   applySlotPatch,
   extensionGlobalId,
+  isRequiredRuntimeContextProviderAllowed,
+  runtimeContextProviderResultSchema,
   type CommandCall,
   type ContributionMessage,
   type CommandInvocation,
@@ -15,6 +17,10 @@ import {
   type ExtensionRunState,
   type OpenViewInput,
   type OpenViewResult,
+  type RuntimeContextProvider,
+  type RuntimeContextProviderContext,
+  type RuntimeContextProviderFailure,
+  type RuntimeContextProviderResult,
   type SlotItemPatch,
   type SlotScopeKey,
   type SlotValue,
@@ -52,6 +58,7 @@ interface ExtensionRecord {
   module: ExtensionModule | null;
   commands: Map<string, (call: CommandCall) => unknown>;
   views: Map<string, ViewDefinition | ViewServerFactory>;
+  runtimeContextProviders: Map<string, RuntimeContextProvider>;
   /** 本扩展已声明的条目全局 id。 */
   itemIds: Set<string>;
 }
@@ -60,6 +67,7 @@ interface ExtensionRecord {
 interface ActivationTransaction {
   commands: Map<string, (call: CommandCall) => unknown>;
   views: Map<string, ViewDefinition | ViewServerFactory>;
+  runtimeContextProviders: Map<string, RuntimeContextProvider>;
   values: Map<string, Map<SlotScopeKey, SlotValue | null>>;
 }
 
@@ -217,6 +225,170 @@ export class ExtensionRegistry {
     });
   }
 
+  /**
+   * 原生运行时上下文：Host 在每个模型请求前调用。声明了 provider 的扩展按需激活，各自求值后
+   * 按声明顺序汇总；单个 provider 失败/超时/返回非法只跳过它，不影响其他 provider。
+   * 没有任何可用 provider 数组结果时返回 sections:null（CLI 跳过本次，不清空旧快照）。
+   */
+  async readRuntimeContext(
+    input: RuntimeContextProviderContext,
+  ): Promise<RuntimeContextProviderResult> {
+    const records = [...this.records.values()].filter(
+      (record) => (record.decl.runtimeContextProviders?.length ?? 0) > 0,
+    );
+    if (records.length === 0) return { sections: null };
+    await Promise.all(
+      records.map((record) =>
+        this.ensureActive(record, "onRuntimeContext").catch((error: unknown) => {
+          hostLog(
+            "warn",
+            `runtime context provider activation failed: ${describe(error)}`,
+            record.decl.pluginId,
+          );
+        }),
+      ),
+    );
+    const tasks: Array<{
+      pluginId: string;
+      id: string;
+      provider: RuntimeContextProvider;
+      required: boolean;
+    }> = [];
+    const requiredFailures: RuntimeContextProviderFailure[] = [];
+    for (const record of records) {
+      const requiredIds = new Set(record.decl.requiredRuntimeContextProviders ?? []);
+      for (const id of record.decl.runtimeContextProviders ?? []) {
+        const declaredRequired = requiredIds.has(id);
+        const required =
+          declaredRequired && isRequiredRuntimeContextProviderAllowed(record.decl.pluginId, id);
+        if (declaredRequired && !required) {
+          hostLog(
+            "warn",
+            `runtime context provider ${id} declares required but is not in ZCODE_REQUIRED_CONTEXT_PROVIDERS; treating as optional`,
+            record.decl.pluginId,
+          );
+        }
+        if (record.state !== "active") {
+          if (required) {
+            requiredFailures.push({
+              required: true,
+              pluginId: record.decl.pluginId,
+              providerId: id,
+              message: `extension ${record.decl.pluginId} is not active`,
+            });
+          }
+          continue;
+        }
+        const provider = record.runtimeContextProviders.get(id);
+        if (!provider) {
+          hostLog("warn", `runtime context provider is declared but not registered: ${id}`, record.decl.pluginId);
+          if (required) {
+            requiredFailures.push({
+              required: true,
+              pluginId: record.decl.pluginId,
+              providerId: id,
+              message: `runtime context provider ${id} is declared but not registered`,
+            });
+          }
+          continue;
+        }
+        tasks.push({ pluginId: record.decl.pluginId, id, provider, required });
+      }
+    }
+    if (tasks.length === 0 && requiredFailures.length === 0) return { sections: null };
+
+    const results = await Promise.all(
+      tasks.map(async (task): Promise<{
+        task: (typeof tasks)[number];
+        result: RuntimeContextProviderResult | null;
+        error?: string;
+      }> => {
+        try {
+          const result = await withTimeout(
+            Promise.resolve(
+              runAsPlugin(task.pluginId, () =>
+                task.provider({
+                  sessionId: input.sessionId,
+                  ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+                }),
+              ),
+            ),
+            1_500,
+            `runtime context provider ${task.id} timed out`,
+          );
+          const parsed = runtimeContextProviderResultSchema.safeParse(result);
+          if (!parsed.success) {
+            hostLog(
+              "warn",
+              `runtime context provider ${task.id} returned an invalid result`,
+              task.pluginId,
+            );
+            return { task, result: null, error: "returned an invalid result" };
+          }
+          return { task, result: parsed.data };
+        } catch (error) {
+          const message = describe(error);
+          hostLog(
+            "warn",
+            `runtime context provider ${task.id} failed: ${message}`,
+            task.pluginId,
+          );
+          return { task, result: null, error: message };
+        }
+      }),
+    );
+
+    let sawSectionsArray = false;
+    const sections: NonNullable<RuntimeContextProviderResult["sections"]> = [];
+    const names = new Set<string>();
+    for (const { task, result, error } of results) {
+      if (!result) {
+        if (task.required) {
+          requiredFailures.push({
+            required: true,
+            pluginId: task.pluginId,
+            providerId: task.id,
+            message: `required runtime context provider ${task.id} failed: ${error ?? "unknown error"}`,
+          });
+        }
+        continue;
+      }
+      if (result.failure) {
+        if (task.required) requiredFailures.push(result.failure);
+        else {
+          hostLog(
+            "warn",
+            `runtime context provider ${task.id} returned a failure but is not required; skipped`,
+            task.pluginId,
+          );
+        }
+        continue;
+      }
+      if (result.sections === null) continue;
+      if (result.sections.some((section) => names.has(section.name))) {
+        hostLog("warn", "runtime context provider returned duplicate section names; skipped it");
+        if (task.required) {
+          requiredFailures.push({
+            required: true,
+            pluginId: task.pluginId,
+            providerId: task.id,
+            message: `required runtime context provider ${task.id} returned duplicate section names`,
+          });
+        }
+        continue;
+      }
+      sawSectionsArray = true;
+      for (const section of result.sections) {
+        names.add(section.name);
+        sections.push(section);
+      }
+    }
+    if (requiredFailures.length > 0) {
+      return { sections: null, failure: requiredFailures[0] };
+    }
+    return { sections: sawSectionsArray ? sections : null };
+  }
+
   /** 退出与计划重启：所有扩展的 deactivate 共用一个时间预算。 */
   async deactivateAll(budgetMs: number): Promise<void> {
     const records = [...this.records.values()];
@@ -305,6 +477,7 @@ export class ExtensionRegistry {
       module: null,
       commands: new Map(),
       views: new Map(),
+      runtimeContextProviders: new Map(),
       itemIds: new Set(decl.slotItems.map((id) => extensionGlobalId(decl.pluginId, id))),
     };
   }
@@ -325,7 +498,12 @@ export class ExtensionRegistry {
     this.pushSnapshot(`activating ${pluginId}`);
     hostLog("info", `activating (${event})`, pluginId);
     const startedAt = Date.now();
-    const tx: ActivationTransaction = { commands: new Map(), views: new Map(), values: new Map() };
+    const tx: ActivationTransaction = {
+      commands: new Map(),
+      views: new Map(),
+      runtimeContextProviders: new Map(),
+      values: new Map(),
+    };
     const handle = createExtensionContext(
       {
         pluginId,
@@ -333,6 +511,8 @@ export class ExtensionRegistry {
         rootPath,
         dataPath: record.decl.dataPath ?? "",
         isCommandDeclared: (id) => record.decl.commands.includes(id),
+        isRuntimeContextProviderDeclared: (id) =>
+          record.decl.runtimeContextProviders?.includes(id) ?? false,
         isSlotItemDeclared: (id) => record.itemIds.has(extensionGlobalId(pluginId, id)),
         isViewDeclared: (id) => record.decl.views.includes(id),
         registerView: (id, view) => {
@@ -349,6 +529,17 @@ export class ExtensionRegistry {
           return () => {
             if (record.commands.get(id) === run) record.commands.delete(id);
             if (tx.commands.get(id) === run) tx.commands.delete(id);
+          };
+        },
+        registerRuntimeContextProvider: (id, provider) => {
+          const target =
+            record.state === "active" ? record.runtimeContextProviders : tx.runtimeContextProviders;
+          target.set(id, provider);
+          return () => {
+            if (record.runtimeContextProviders.get(id) === provider)
+              record.runtimeContextProviders.delete(id);
+            if (tx.runtimeContextProviders.get(id) === provider)
+              tx.runtimeContextProviders.delete(id);
           };
         },
         updateSlot: (id, patch, scopeKey) => {
@@ -394,6 +585,8 @@ export class ExtensionRegistry {
       // 提交事务：注册与动态值一起生效，随后推一份快照。
       for (const [id, run] of tx.commands) record.commands.set(id, run);
       for (const [id, view] of tx.views) record.views.set(id, view);
+      for (const [id, provider] of tx.runtimeContextProviders)
+        record.runtimeContextProviders.set(id, provider);
       for (const [itemId, byScope] of tx.values) {
         for (const [scopeKey, value] of byScope) this.setValue(itemId, scopeKey, value);
       }
@@ -407,6 +600,7 @@ export class ExtensionRegistry {
       record.context = null;
       record.commands.clear();
       record.views.clear();
+      record.runtimeContextProviders.clear();
       record.state = "failed";
       record.reason = describe(error);
       record.activation = null;
@@ -431,6 +625,7 @@ export class ExtensionRegistry {
     handle?.dispose();
     record.commands.clear();
     record.views.clear();
+    record.runtimeContextProviders.clear();
     await this.views.closePlugin(record.decl.pluginId);
     this.clearValues(record);
     if (handle) hostLog("info", `deactivated (${reason})`, record.decl.pluginId);

@@ -1,4 +1,6 @@
 import type { ConfigResult } from "@zcode/adapters/config";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { GEN_UI_OUTPUT_ROOT_ENV } from "@zcode/shared/node";
 import { resolveInitialModelSelection, type ModelSelectionOptions } from "@zcode/provider";
 import { resolveBashTimeoutPolicy, type AgentProfile, type AgentRuntimeConfig } from "@zcode/core";
@@ -23,6 +25,46 @@ import {
 interface ResolvedAppRuntimeConfig {
   runtimeConfig: AgentRuntimeConfig;
   untrustedProjectMcpServers: Set<string>;
+}
+
+export const CUSTOM_SYSTEM_PROMPT_FILE_ENV = "ZCODE_SYSTEM_PROMPT_FILE";
+const MAX_CUSTOM_SYSTEM_PROMPT_CHARS = 200_000;
+
+function readCustomSystemPromptFile(filePath: string): string | undefined {
+  try {
+    const text = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+    if (!text.trim()) return undefined;
+    return text.length > MAX_CUSTOM_SYSTEM_PROMPT_CHARS
+      ? text.slice(0, MAX_CUSTOM_SYSTEM_PROMPT_CHARS)
+      : text;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 主会话（CLI、TUI、桌面 app-server）的自定义主系统提示词。
+ *
+ * 优先级：显式 runtimeConfig.systemPrompt > 环境变量 ZCODE_SYSTEM_PROMPT_FILE
+ * > 工作区 `.zcode/system-prompt.md`。只要读到非空正文，AgentRuntime 的
+ * ContextBuilder 就走 customSystemPrompt 路径：替换默认身份/动态系统段，
+ * 保留环境信息、工作区 instructions（AGENTS.md）和日期等运行时公告。
+ * 子智能体不走这里，仍用各自的 profile/systemPrompt。
+ */
+export function resolveCustomMainSystemPrompt(input: {
+  explicit?: string;
+  workingDirectory?: string;
+  env?: NodeJS.ProcessEnv;
+}): string | undefined {
+  if (typeof input.explicit === "string" && input.explicit.trim()) return input.explicit;
+  const env = input.env ?? process.env;
+  const envFile = String(env[CUSTOM_SYSTEM_PROMPT_FILE_ENV] ?? "").trim();
+  if (envFile) {
+    const fromEnv = readCustomSystemPromptFile(resolve(envFile));
+    if (fromEnv !== undefined) return fromEnv;
+  }
+  if (!input.workingDirectory) return undefined;
+  return readCustomSystemPromptFile(join(input.workingDirectory, ".zcode", "system-prompt.md"));
 }
 
 interface ResolvedInitialRegistrySelection extends ResolvedRegistrySelection {
@@ -56,6 +98,11 @@ export function resolveAppRuntimeConfig(input: {
     workingDirectory,
     workspaceIdentity,
   } = input;
+  const customSystemPrompt = resolveCustomMainSystemPrompt({
+    explicit: options.runtimeConfig?.systemPrompt,
+    workingDirectory,
+    env: options.env,
+  });
   const userInstructions = options.runtimeConfig?.userInstructions ?? { workingDirectory };
   const registrySelection = resolveInitialRegistrySelection(options);
   // 恢复历史不等于开始执行：失效/缺失选择保持未绑定，不能借 configured default 补齐。
@@ -104,6 +151,7 @@ export function resolveAppRuntimeConfig(input: {
     options.runtimeConfig?.subagents?.builtInModelSelectionOverrides ?? {};
   const runtimeConfig: AgentRuntimeConfig = {
     ...options.runtimeConfig,
+    ...(customSystemPrompt !== undefined ? { systemPrompt: customSystemPrompt } : {}),
     genUiOutputRoot: (options.env ?? process.env)[GEN_UI_OUTPUT_ROOT_ENV],
     bashTimeoutPolicy:
       options.runtimeConfig?.bashTimeoutPolicy ??

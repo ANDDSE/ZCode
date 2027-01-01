@@ -15,6 +15,10 @@ import type {
   ViewNotification,
   ViewRequestInput,
 } from "#src/extension-host/views.js";
+import type {
+  RuntimeContextProviderContext,
+  RuntimeContextProviderResult,
+} from "#src/extension-host/runtimeContext.js";
 
 // L1 业务面（docs/plugins/extension-host.md §3.2）：Window Host 与扩展进程经 Main 牵线的
 // MessageChannelMain 直连，端口上跑双向 @zcode/rpc。两端都用 ProxyChannel 暴露/代理这两个接口。
@@ -53,6 +57,11 @@ export interface IExtensionHostChannel {
    * 要不要用、按什么 schema 校验由 Window Host 按插槽决定（EXTENSION_SLOTS 的 commandResult）。
    */
   executeCommand(input: CommandInvocation): Promise<unknown>;
+  /**
+   * 每个模型请求前由 Host 调用：扩展进程按声明顺序激活并求值所有 provider，汇总 sections。
+   * 没有任何已声明 provider 时返回 `{ sections: null }`；全部已声明 provider 均失败时也为 null（跳过而非清空）。
+   */
+  readRuntimeContext(input: RuntimeContextProviderContext): Promise<RuntimeContextProviderResult>;
   /** 订阅贡献表：先收一份完整快照，再收增量与后续快照。 */
   onDynamicContributions(input?: undefined): ExtensionEvent<ContributionMessage>;
   /**

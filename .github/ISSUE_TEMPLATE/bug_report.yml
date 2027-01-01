@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a problem with the fork or its releases
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Do not include secrets, tokens, QQ bot configs, chat logs or personal data.**
+        Security issues: use the private vulnerability reporting form in the Security tab, not this public issue form.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps; include whether it reproduces on a clean profile.
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ZCode version / release
+      placeholder: "e.g. v4.2.0-oss.1 or a commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "Windows 11 x64; Node 24.14.0; pnpm 10.33.2; etc."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and evidence
+      description: Relevant redacted logs, screenshots or error messages.
+    validations:
+      required: false
