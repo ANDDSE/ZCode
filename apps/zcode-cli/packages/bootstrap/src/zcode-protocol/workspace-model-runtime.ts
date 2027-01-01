@@ -22,6 +22,7 @@ import {
 import { createProviderRuntimeHeadersPort } from "./provider-runtime-headers.js";
 import { offPeakLifecycleNotificationSchema } from "@zcode/shared";
 import { V4_NOTIFICATIONS } from "@zcode/shared/zcode-protocol-v4";
+import { createInProcessContextSpikeReader } from "./in-process-context-spike.js";
 
 export async function readWorkspacePresentation(
   context: ZCodeProtocolAgentServerContext,
@@ -85,7 +86,16 @@ export async function createWorkspaceZCodeApp(
   const providerRuntimeHeadersPort =
     options.providerRuntimeHeadersPort ?? createProviderRuntimeHeadersPort(context, workspace);
   const readReplyLanguage = options.readReplyLanguage ?? createReplyLanguageReader(context);
-  const readRuntimeContext = options.readRuntimeContext ?? createRuntimeContextReader(context);
+  // Phase 1 spike: only when explicitly enabled and no caller override; failure falls back to RPC.
+  const inProcessSpikeReader = options.readRuntimeContext
+    ? null
+    : await createInProcessContextSpikeReader({
+        workspacePath: workspace.workspacePath,
+        env: context.deps.env as Record<string, string | undefined> | undefined,
+        warn: (message) => context.logger?.warn(message),
+      });
+  const readRuntimeContext =
+    options.readRuntimeContext ?? inProcessSpikeReader ?? createRuntimeContextReader(context);
   return context.deps.createZCodeApp({
     ...options,
     // Hook Trust 等对外字段用会话所属 workspace 的 key；受管 worktree 会话 = 项目 key。
