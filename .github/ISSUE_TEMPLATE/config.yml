@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/ANDDSE/ZCode/security/advisories/new
+    about: Report a security issue privately. Do not post vulnerability details in public issues.
+  - name: Upstream ZCode project
+    url: https://github.com/zai-org/ZCode
+    about: Issues in unmodified upstream ZCode should be reported upstream.
+  - name: Code signing policy
+    url: https://github.com/ANDDSE/ZCode/blob/main/CODE_SIGNING_POLICY.md
+    about: Signing scope, roles and approval process.
+  - name: Privacy policy
+    url: https://github.com/ANDDSE/ZCode/blob/main/PRIVACY.md
+    about: How local data and network transfers work.

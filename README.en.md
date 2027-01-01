@@ -1,5 +1,8 @@
 # ZCode
 
+
+> **Community OSS fork.** This repository is a community fork of [zai-org/ZCode](https://github.com/zai-org/ZCode), based on ZCode 4.2.0 (Apache-2.0), and is not affiliated with or endorsed by Z.ai. For fork changes, downloads, build instructions, branch layout and code-signing status see [README.md](README.md), [docs/oss-fork/OVERVIEW.md](docs/oss-fork/OVERVIEW.md) and [docs/oss-fork/RELEASING.md](docs/oss-fork/RELEASING.md). The upstream README follows below.
+
 <div align="center">
   <img src="public/logo/icons/1024x1024.png" alt="ZCode" width="128" height="128" />
 </div>
