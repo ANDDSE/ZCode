@@ -179,11 +179,16 @@ export default {
 - `null`：没有 provider、或本次没有 provider 给出数组结果 → 跳过本次，不清空旧快照。
 - `[]`：provider 明确给出空 sections → 写 cleared（若历史中有快照）。
 - 可选 provider / 普通 provider 的任何异常、超时、非法结果：仍按“跳过本次”处理，旧快照保留。
-- **required（fail-closed）目前只对受信任 in-process provider 开放**：
+- **required（fail-closed）对受信任 in-process provider 与受控 extension provider 开放**：
   - `InProcessProviderRegistration.required: true` 的 provider 失败、超时、结果非法或 section 重名时，host 抛 `RequiredContextProviderError`（`code: "REQUIRED_CONTEXT_PROVIDER_FAILED"`，带 `providerId`）；
   - core `readCurrentRuntimeContext` 只放行这一类错误：直接抛出，turn 在发出模型请求前失败（不写快照、不继续请求）；其它异常仍只记 debug 跳过；
   - 端口返回值仍是 `sections[] | null`，required 失败以带 code 的异常表达，不改变旧 RPC 兼容。
-- **扩展 provider 暂不支持 required**：extension-host 的 provider 异常仍被 registry 捕获后返回 `sections: null`，不会跨 RPC 传播 required 失败；后续若要开放，需要显式结果契约/协议字段，不能只靠吞异常。
+- **受控 extension provider required（v4）**：
+  - 清单 `extension.runtimeContextProviders[]` 可声明 `required: true`；但只有 `ZCODE_REQUIRED_CONTEXT_PROVIDERS`（逗号分隔的 `providerId` 或 `pluginId:providerId`）允许时才是 required，未列入的仅 warn 并降级 optional（默认没有 extension required）。
+  - registry 在 required provider 未激活、未注册、失败、超时、返回非法结果、返回 `failure` 或 section 重名时，返回 `{ sections: null, failure: { required: true, pluginId, providerId, message } }`；不再把它静默作为 optional 跳过。
+  - 该 failure 经 extension-host 通道 → `windowHostExtensions` 抛 `RequiredRuntimeContextProviderError` → desktop Host `resolveRuntimeContext` → `zcodeAgentService` 捕获后返回 `{ sections: null, requiredFailure: { providerId, message } }` → bootstrap RPC reader 抛 core `RequiredContextProviderError` → core 在模型请求前 fail-closed。
+  - `requiredFailure` 是 `session/readRuntimeContext` 结果的可选字段；旧 Host 不返回它、旧 CLI 忽略它（旧 Host 下 extension required 不可用，符合向后兼容）。
+  - extension 请求仍有 Host 侧 2.8s / registry 1.5s 超时；required 失败不写快照、不发模型请求，错误经 turn error 包装（用户文案仍可能是通用 `Turn execution failed`）。
 - 这也意味着 `readRuntimeContext` 的一次调用可能“成功但没有变化”“成功且清空”“失败但跳过”“required 失败并拒绝 turn”四种结果；调用方必须按上述规则处理，不能把所有空结果都当成失败。
 
 ## 测试要求

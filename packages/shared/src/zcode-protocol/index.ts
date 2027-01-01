@@ -2237,7 +2237,16 @@ export const zcodeSessionReadRuntimeContextParamsSchema = z
   })
   .strict();
 export const zcodeSessionReadRuntimeContextResultSchema = z
-  .object({ sections: runtimeContextSectionsSchema.nullable() })
+  .object({
+    sections: runtimeContextSectionsSchema.nullable(),
+    /** v4：受控 required extension provider 失败；旧 Host/旧 CLI 可忽略此可选字段。 */
+    requiredFailure: z
+      .strictObject({
+        providerId: z.string().min(1),
+        message: z.string().min(1),
+      })
+      .optional(),
+  })
   .strict();
 
 export const ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS = 15_000;

@@ -69,6 +69,8 @@ const extensionEnginesSchema = z.strictObject({
 const runtimeContextProviderSchema = z.strictObject({
   id: extensionLocalIdSchema,
   title: localizedTextSchema.optional(),
+  /** 仅受控 allowlist（ZCODE_REQUIRED_CONTEXT_PROVIDERS）内的 extension 可让其 required 生效。 */
+  required: z.boolean().optional(),
 });
 
 /** 第一步：只读 engines.zcode，其余字段原样放过。 */

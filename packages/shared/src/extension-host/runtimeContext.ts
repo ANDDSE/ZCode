@@ -31,8 +31,21 @@ export const runtimeContextProviderSectionSchema = z
   .strict();
 export type RuntimeContextProviderSection = z.infer<typeof runtimeContextProviderSectionSchema>;
 
+export const runtimeContextProviderFailureSchema = z
+  .strictObject({
+    required: z.literal(true),
+    pluginId: z.string().min(1),
+    providerId: z.string().min(1),
+    message: z.string().min(1),
+  });
+export type RuntimeContextProviderFailure = z.infer<typeof runtimeContextProviderFailureSchema>;
+
 export const runtimeContextProviderResultSchema = z
-  .object({ sections: z.array(runtimeContextProviderSectionSchema).nullable() })
+  .object({
+    sections: z.array(runtimeContextProviderSectionSchema).nullable(),
+    /** 仅由 Host registry 在 required provider 失败时填写；provider 自己不需要返回。 */
+    failure: runtimeContextProviderFailureSchema.optional(),
+  })
   .strict();
 export type RuntimeContextProviderResult = z.infer<typeof runtimeContextProviderResultSchema>;
 
@@ -40,3 +53,36 @@ export type RuntimeContextProviderResult = z.infer<typeof runtimeContextProvider
 export type RuntimeContextProvider = (
   context: RuntimeContextProviderContext,
 ) => RuntimeContextProviderResult | Promise<RuntimeContextProviderResult>;
+
+/**
+ * 受信任/受控的 extension required provider 失败时，跨 Host/service 层传播的显式错误。
+ * 只有清单声明 required 且被 ZCODE_REQUIRED_CONTEXT_PROVIDERS 允许的 provider 才能触发。
+ */
+export class RequiredRuntimeContextProviderError extends Error {
+  readonly code = "REQUIRED_CONTEXT_PROVIDER_FAILED";
+  readonly providerId: string;
+
+  constructor(providerId: string, message: string) {
+    super(message);
+    this.name = "RequiredRuntimeContextProviderError";
+    this.providerId = providerId;
+  }
+}
+
+/**
+ * required extension provider 准入列表：逗号分隔的 `providerId` 或 `pluginId:providerId`。
+ * 未配置时没有任何 extension provider 可以声明 required（默认仍全部 optional）。
+ */
+export function isRequiredRuntimeContextProviderAllowed(
+  pluginId: string,
+  providerId: string,
+  env: Record<string, string | undefined> | undefined = process.env,
+): boolean {
+  const raw = env?.ZCODE_REQUIRED_CONTEXT_PROVIDERS ?? process.env.ZCODE_REQUIRED_CONTEXT_PROVIDERS;
+  if (!raw) return false;
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .some((item) => item === providerId || item === `${pluginId}:${providerId}`);
+}

@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- workspace 模型协议与兼容请求处理仍集中在本文件。 */
 import { createInMemorySessionEventStore } from "@zcode/adapters/storage";
 import type { ModelSelection } from "@zcode/contracts";
+import { RequiredContextProviderError } from "@zcode/core";
 import {
   ZCODE_REPLY_LANGUAGE_REQUEST_TIMEOUT_MS,
   ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
@@ -214,15 +215,22 @@ function createRuntimeContextReader(
           timeoutMs: ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
         },
       );
+    let result: Awaited<ReturnType<typeof request>> | undefined;
     if (requestContext && hostSupportsRequestContext) {
       try {
-        const result = await request({ sessionId, requestContext });
-        return result.sections;
+        result = await request({ sessionId, requestContext });
       } catch {
         hostSupportsRequestContext = false;
       }
     }
-    const result = await request({ sessionId });
+    // 旧 Host 不认识 requestContext 时回退；requiredFailure 是正常响应字段，不参与回退。
+    if (!result) result = await request({ sessionId });
+    if (result.requiredFailure) {
+      throw new RequiredContextProviderError(
+        result.requiredFailure.providerId,
+        result.requiredFailure.message,
+      );
+    }
     return result.sections;
   };
 }

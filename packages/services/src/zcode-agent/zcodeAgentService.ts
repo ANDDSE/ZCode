@@ -29,6 +29,7 @@ import {
 } from "@zcode/shared/conversation-telemetry";
 import { resolveWorkspaceTelemetryDetail, type RendererTelemetryEventPayload } from "@zcode/shared";
 import { isAuxiliarySessionKind } from "@zcode/shared";
+import { RequiredRuntimeContextProviderError } from "@zcode/shared/extension-host";
 import { createAppControlReverseRpc } from "#src/app-control/index.js";
 import type { AppControlService } from "#src/app-control/contract.js";
 import { SessionControlError } from "@zcode/session-control/contracts";
@@ -3056,7 +3057,17 @@ export function createZCodeAgentService(
                 checked.success ? checked.data : { sections: null },
               );
             })
-            .catch(() => client.respond(request.id, { sections: null }).catch(() => {}));
+            .catch((error) => {
+              if (error instanceof RequiredRuntimeContextProviderError) {
+                return client
+                  .respond(request.id, {
+                    sections: null,
+                    requiredFailure: { providerId: error.providerId, message: error.message },
+                  })
+                  .catch(() => {});
+              }
+              return client.respond(request.id, { sections: null }).catch(() => {});
+            });
           return;
         }
         // App 控制反向请求不带 sessionId/workspace 顶层字段；共享 CLI 的路由守卫会误拒它。

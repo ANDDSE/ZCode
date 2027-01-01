@@ -5,6 +5,7 @@ import {
   ExtensionError,
   applySlotPatch,
   extensionGlobalId,
+  isRequiredRuntimeContextProviderAllowed,
   runtimeContextProviderResultSchema,
   type CommandCall,
   type ContributionMessage,
@@ -18,6 +19,7 @@ import {
   type OpenViewResult,
   type RuntimeContextProvider,
   type RuntimeContextProviderContext,
+  type RuntimeContextProviderFailure,
   type RuntimeContextProviderResult,
   type SlotItemPatch,
   type SlotScopeKey,
@@ -250,22 +252,57 @@ export class ExtensionRegistry {
       pluginId: string;
       id: string;
       provider: RuntimeContextProvider;
+      required: boolean;
     }> = [];
+    const requiredFailures: RuntimeContextProviderFailure[] = [];
     for (const record of records) {
-      if (record.state !== "active") continue;
+      const requiredIds = new Set(record.decl.requiredRuntimeContextProviders ?? []);
       for (const id of record.decl.runtimeContextProviders ?? []) {
+        const declaredRequired = requiredIds.has(id);
+        const required =
+          declaredRequired && isRequiredRuntimeContextProviderAllowed(record.decl.pluginId, id);
+        if (declaredRequired && !required) {
+          hostLog(
+            "warn",
+            `runtime context provider ${id} declares required but is not in ZCODE_REQUIRED_CONTEXT_PROVIDERS; treating as optional`,
+            record.decl.pluginId,
+          );
+        }
+        if (record.state !== "active") {
+          if (required) {
+            requiredFailures.push({
+              required: true,
+              pluginId: record.decl.pluginId,
+              providerId: id,
+              message: `extension ${record.decl.pluginId} is not active`,
+            });
+          }
+          continue;
+        }
         const provider = record.runtimeContextProviders.get(id);
         if (!provider) {
           hostLog("warn", `runtime context provider is declared but not registered: ${id}`, record.decl.pluginId);
+          if (required) {
+            requiredFailures.push({
+              required: true,
+              pluginId: record.decl.pluginId,
+              providerId: id,
+              message: `runtime context provider ${id} is declared but not registered`,
+            });
+          }
           continue;
         }
-        tasks.push({ pluginId: record.decl.pluginId, id, provider });
+        tasks.push({ pluginId: record.decl.pluginId, id, provider, required });
       }
     }
-    if (tasks.length === 0) return { sections: null };
+    if (tasks.length === 0 && requiredFailures.length === 0) return { sections: null };
 
     const results = await Promise.all(
-      tasks.map(async (task): Promise<RuntimeContextProviderResult | null> => {
+      tasks.map(async (task): Promise<{
+        task: (typeof tasks)[number];
+        result: RuntimeContextProviderResult | null;
+        error?: string;
+      }> => {
         try {
           const result = await withTimeout(
             Promise.resolve(
@@ -286,16 +323,17 @@ export class ExtensionRegistry {
               `runtime context provider ${task.id} returned an invalid result`,
               task.pluginId,
             );
-            return null;
+            return { task, result: null, error: "returned an invalid result" };
           }
-          return parsed.data;
+          return { task, result: parsed.data };
         } catch (error) {
+          const message = describe(error);
           hostLog(
             "warn",
-            `runtime context provider ${task.id} failed: ${describe(error)}`,
+            `runtime context provider ${task.id} failed: ${message}`,
             task.pluginId,
           );
-          return null;
+          return { task, result: null, error: message };
         }
       }),
     );
@@ -303,10 +341,40 @@ export class ExtensionRegistry {
     let sawSectionsArray = false;
     const sections: NonNullable<RuntimeContextProviderResult["sections"]> = [];
     const names = new Set<string>();
-    for (const result of results) {
-      if (!result || result.sections === null) continue;
+    for (const { task, result, error } of results) {
+      if (!result) {
+        if (task.required) {
+          requiredFailures.push({
+            required: true,
+            pluginId: task.pluginId,
+            providerId: task.id,
+            message: `required runtime context provider ${task.id} failed: ${error ?? "unknown error"}`,
+          });
+        }
+        continue;
+      }
+      if (result.failure) {
+        if (task.required) requiredFailures.push(result.failure);
+        else {
+          hostLog(
+            "warn",
+            `runtime context provider ${task.id} returned a failure but is not required; skipped`,
+            task.pluginId,
+          );
+        }
+        continue;
+      }
+      if (result.sections === null) continue;
       if (result.sections.some((section) => names.has(section.name))) {
         hostLog("warn", "runtime context provider returned duplicate section names; skipped it");
+        if (task.required) {
+          requiredFailures.push({
+            required: true,
+            pluginId: task.pluginId,
+            providerId: task.id,
+            message: `required runtime context provider ${task.id} returned duplicate section names`,
+          });
+        }
         continue;
       }
       sawSectionsArray = true;
@@ -314,6 +382,9 @@ export class ExtensionRegistry {
         names.add(section.name);
         sections.push(section);
       }
+    }
+    if (requiredFailures.length > 0) {
+      return { sections: null, failure: requiredFailures[0] };
     }
     return { sections: sawSectionsArray ? sections : null };
   }

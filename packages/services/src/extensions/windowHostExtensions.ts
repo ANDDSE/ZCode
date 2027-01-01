@@ -43,6 +43,7 @@ import {
   type ExtensionWindowToMainMessage,
   type IExtensionHostChannel,
   type MainToExtensionWindowMessage,
+  RequiredRuntimeContextProviderError,
   type StaticPlugin,
 } from "@zcode/shared/extension-host";
 import type { PluginSandboxHandle, PluginSandboxRegisterInput } from "@zcode/shared/mcp-apps";
@@ -539,11 +540,15 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
             timer.unref?.();
           }),
         ]);
+        if (value?.failure?.required) {
+          throw new RequiredRuntimeContextProviderError(value.failure.providerId, value.failure.message);
+        }
         const raw = value?.sections;
         if (raw === null) return null;
         const parsed = runtimeContextSectionsSchema.safeParse(raw);
         return parsed.success ? parsed.data : null;
-      } catch {
+      } catch (error) {
+        if (error instanceof RequiredRuntimeContextProviderError) throw error;
         // 扩展进程断开、命令失败或超时都只是暂不可用；不清空 core 已保留的快照。
         return null;
       } finally {

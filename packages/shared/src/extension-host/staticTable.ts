@@ -142,6 +142,8 @@ export const extensionDeclarationSchema = z.strictObject({
   views: z.array(extensionLocalIdSchema),
   /** 声明的运行时上下文 provider 本地 id：ctx.runtimeContext.register 只认这些。 */
   runtimeContextProviders: z.array(extensionLocalIdSchema).optional(),
+  /** 清单中显式声明 required 的运行时上下文 provider 本地 id（是否生效由 Host 准入列表决定）。 */
+  requiredRuntimeContextProviders: z.array(extensionLocalIdSchema).optional(),
   /** 本插件可用的插槽条目本地 id：ctx.slots.update 只认这些。 */
   slotItems: z.array(extensionLocalIdSchema),
 });
@@ -308,6 +310,13 @@ export function resolvePluginManifest(
       ...(manifest.runtimeContextProviders
         ? {
             runtimeContextProviders: manifest.runtimeContextProviders.map((provider) => provider.id),
+            ...(manifest.runtimeContextProviders.some((provider) => provider.required === true)
+              ? {
+                  requiredRuntimeContextProviders: manifest.runtimeContextProviders
+                    .filter((provider) => provider.required === true)
+                    .map((provider) => provider.id),
+                }
+              : {}),
           }
         : {}),
       slotItems: usableItemIds,
