@@ -32,7 +32,7 @@ This fork keeps the upstream ZCode 4.2.0 application and adds a **core-managed r
 | `oss/signpath-v4.2.0` | Detailed development history for the v4.2.0 OSS line; the release branch referenced by the SignPath application. |
 | `feat/ui-plugin` | Upstream branch (not maintained by this fork). |
 
-Release `v4.2.0-oss.1` is tagged at commit `4408bbb` (docs/policy commit on the fork line); the current fork branch head is `e93cea1` (includes CI fixes). See [CHANGELOG.md](CHANGELOG.md) for details.
+Release `v4.2.0-oss.1` is tagged at commit `4408bbb` (docs/policy commit on the fork line). The `oss/signpath-v4.2.0` branch carries the detailed development history; `main` contains the latest integrated fork tree. See [CHANGELOG.md](CHANGELOG.md) for details.
 
 ## Build from source (Windows x64)
 
