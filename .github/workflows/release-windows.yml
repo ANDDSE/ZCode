@@ -1,4 +1,4 @@
-name: Release Windows (OSS)
+﻿name: Release Windows (OSS)
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-windows-x64:
     name: Build Windows x64 installer (unsigned)
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 120
     env:
       ZCODE_ENV: production
@@ -36,10 +36,22 @@ jobs:
           run_install: false
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        shell: pwsh
+        run: |
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            Write-Host "pnpm install attempt $attempt"
+            pnpm install --frozen-lockfile
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Warning "pnpm install failed with exit code $LASTEXITCODE; retrying once"
+            Start-Sleep -Seconds 10
+          }
+          exit 1
 
       - name: Build desktop bundle and Windows installer
         shell: pwsh
+        env:
+          # Keep Windows PowerShell 5.1 child processes (Expand-Archive) on the built-in module path, not pwsh 7 modules.
+          PSModulePath: 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
         run: |
           pnpm --filter @zcode/desktop run bundle -- --os win --arch x64
 
@@ -63,3 +75,6 @@ jobs:
           path: artifact/*
           if-no-files-found: error
           retention-days: 14
+
+
+
