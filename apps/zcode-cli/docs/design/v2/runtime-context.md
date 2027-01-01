@@ -165,8 +165,11 @@ export default {
 
 - 插件 id 固定为 `trusted:<文件名去 .mjs>`；provider id 必须在进程内全局唯一（与内置 `core-time-context` 冲突会使该模块激活失败）。内置 `time_context` 仍始终存在；模块 provider 默认 `order` 与同名 section 规则由 `InProcessContextHost` 处理（模块若声明 `time_context` 且 order 更小，可覆盖内置；undefined/0 在 100 之前）。
 - **激活失败隔离**：模块 import 失败/契约不合法/激活失败会记 warn 并跳过该模块，内置 `time_context` 与其它模块不受影响；`required: true` 的 provider 失败仍抛 `RequiredContextProviderError`，经 composite 向上 fail-closed。
-- **显式 reload**：向目录写入/更新 `.reload` 标记文件；bootstrap reader 在下一次 `read()` 前检查标记（mtime+size 签名），变化时卸载旧模块、以带 `?v=` 的缓存绕过 URL 重新 import 并激活全部 `.mjs`。仅修改模块文件不会自动生效；标记不存在/未变化不会 reload。没有 `.reload` 监听、没有文件 watcher（HMR 不在本版）。
-- 模块静态依赖仍按 Node ESM 缓存；只有入口文件带缓存绕过查询串，若模块依赖本地 helper，需要重新启动 ZCode 才能保证 helper 更新。reload 时若新模块 import 失败，上一次成功的旧实例会保留；若逻辑激活失败，旧实例已被 host 卸载（由 host.activate 语义决定），下一次 reload 可修复。
+- **reload（v1.2 起支持 HMR watcher）**：
+  - 默认对受信任目录启动 `fs.watch`（`persistent:false`，150ms 防抖）；直属 `*.mjs` 变化/重命名自动合并重载，`.reload` 标记变化也会触发；下一次 `read()` 等待正在进行的重载完成。`ZCODE_DISABLE_PROVIDER_WATCH=1|true` 可关闭 watcher（此时只有显式 reload 生效）。
+  - 显式 reload 仍保留：写/更新 `.reload` 标记（mtime+size）在下一次 `read()` 前触发；或调用 `handle.reload()`。
+  - 所有 reload 卸载旧模块、以带 `?v=` 的缓存绕过 URL 重新 import 并激活全部 `.mjs`；watcher 失败时只 warn，显式 reload 仍可用。
+- 模块静态依赖仍按 Node ESM 缓存；只有入口文件带缓存绕过查询串，若模块依赖本地 helper，自动/显式 reload 都不能保证 helper 更新，需要重新启动 ZCode。reload 时若新模块 import 失败，上一次成功的旧实例会保留；若逻辑激活失败，旧实例已被 host 卸载（由 host.activate 语义决定），下一次 reload 可修复。
 - 诊断：`CoreNativeContextHandle.reload()` 可直接触发；`trustedProviders()` 返回当前模块状态（active/failed/error）。日志由 bootstrap logger 输出（加载/重载/失败）；没有独立 UI 状态面板。
 
 ## 错误与失败语义（Phase 3）

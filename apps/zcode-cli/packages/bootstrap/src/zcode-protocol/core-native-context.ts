@@ -12,6 +12,7 @@ import {
   type RuntimeContextRequestContext,
 } from "@zcode/core";
 import {
+  isTrustedProviderWatchEnabled,
   resolveTrustedProvidersDirectory,
   TrustedProviderLoader,
   type TrustedProviderModuleState,
@@ -36,6 +37,8 @@ export interface CoreNativeContextOptions {
   /** 受信任 provider 模块目录；省略时取 ZCODE_CONTEXT_PROVIDERS_DIR 或 ~/.zcode/context-providers。 */
   providersDir?: string;
   log?: (level: "info" | "warn" | "error", message: string) => void;
+  /** 是否启用受信任模块目录 watcher（HMR）；省略时取 ZCODE_DISABLE_PROVIDER_WATCH。 */
+  watch?: boolean;
 }
 
 export interface CoreNativeContextHandle {
@@ -130,7 +133,12 @@ export async function createCoreNativeContextProvider(
   const providersDir =
     options.providersDir ??
     resolveTrustedProvidersDirectory(options.env);
-  const loader = new TrustedProviderLoader({ host, directory: providersDir, log });
+  const loader = new TrustedProviderLoader({
+    host,
+    directory: providersDir,
+    log,
+    watch: options.watch ?? isTrustedProviderWatchEnabled(options.env),
+  });
   await loader.initialize();
   return {
     read: async (input) => {
@@ -149,7 +157,10 @@ export async function createCoreNativeContextProvider(
     },
     reload: () => loader.reloadAll(),
     trustedProviders: () => loader.status(),
-    dispose: () => host.dispose(),
+    dispose: async () => {
+      await loader.dispose();
+      await host.dispose();
+    },
   };
 }
 

@@ -25,7 +25,7 @@ describe("core-native runtime context platform v1", () => {
 
   it("creates the in-process time provider and reads requestContext.step", async () => {
     expect(await createCoreNativeContextProvider({ env: { ZCODE_DISABLE_INPROCESS_CONTEXT: "1" } })).toBeNull();
-    const handle = await createCoreNativeContextProvider({ env: {} });
+    const handle = await createCoreNativeContextProvider({ env: {}, watch: false });
     expect(handle).not.toBeNull();
     const sections = await handle!.read({
       sessionId: "sess_test",

@@ -14,11 +14,13 @@
  *   }
  *   也支持 default export 直接是 activate 函数；插件 id 固定取自文件名（`trusted:<stem>`）。
  *
- * 显式 reload：向目录写入/更新 `.reload` 文件；下一次 `read()` 前检查标记，
- * 检测到变化即卸载旧模块、按新文件重新 import 并激活。仅修改 `.mjs` 不会自动生效
- *（HMR 不在本版范围）；标记不存在或未变化时不会 reload。
+ * reload：
+ * - HMR watcher（默认开启）：监听目录内直属 `.mjs` 与 `.reload`，150ms 防抖后自动重载；
+ *   `ZCODE_DISABLE_PROVIDER_WATCH=1|true` 可关闭，改用显式方式；
+ * - 显式：写入/更新 `.reload` 标记，下一次 `read()` 前检查；或调用 `reload()`。
+ * 两者都卸载旧模块、重新 import 并激活；模块静态依赖仍按 Node 缓存。
  */
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -33,6 +35,10 @@ export interface TrustedProviderLoaderOptions {
   host: InProcessContextHost;
   directory: string;
   log?: (level: "info" | "warn" | "error", message: string) => void;
+  /** 是否自动监听目录变化；默认遵循 ZCODE_DISABLE_PROVIDER_WATCH。 */
+  watch?: boolean;
+  /** 文件事件合并窗口，默认 150ms。 */
+  debounceMs?: number;
 }
 
 export interface TrustedProviderModuleState {
@@ -47,6 +53,13 @@ export function resolveTrustedProvidersDirectory(
 ): string {
   const configured = env?.ZCODE_CONTEXT_PROVIDERS_DIR?.trim();
   return configured || join(homedir(), ".zcode", "context-providers");
+}
+
+export function isTrustedProviderWatchEnabled(
+  env: Record<string, string | undefined> | undefined = process.env,
+): boolean {
+  const disabled = env?.ZCODE_DISABLE_PROVIDER_WATCH ?? process.env.ZCODE_DISABLE_PROVIDER_WATCH;
+  return !(disabled === "1" || disabled === "true");
 }
 
 function errorText(error: unknown): string {
@@ -78,14 +91,23 @@ export class TrustedProviderLoader {
   private readonly host: InProcessContextHost;
   private readonly directory: string;
   private readonly log: NonNullable<TrustedProviderLoaderOptions["log"]>;
+  private readonly watchEnabled: boolean;
+  private readonly debounceMs: number;
   private readonly modules = new Map<string, TrustedProviderModuleState>();
   private generation = 0;
   private lastMarkerSignature = "";
+  private queue: Promise<unknown> = Promise.resolve();
+  private watcher?: FSWatcher;
+  private reloadTimer?: ReturnType<typeof setTimeout>;
+  private pendingReload: Promise<void> | null = null;
+  private disposed = false;
 
   constructor(options: TrustedProviderLoaderOptions) {
     this.host = options.host;
     this.directory = options.directory;
     this.log = options.log ?? (() => {});
+    this.watchEnabled = options.watch ?? true;
+    this.debounceMs = options.debounceMs ?? 150;
   }
 
   get directoryPath(): string {
@@ -97,19 +119,32 @@ export class TrustedProviderLoader {
     this.lastMarkerSignature = this.markerSignature();
     this.ensureDirectory();
     await this.loadAllModules();
+    this.startWatching();
   }
 
-  /** read() 前调用：只有 `.reload` 标记变化时才执行 reload。 */
+  /** read() 前调用：等待 watcher 触发的重载完成；若 `.reload` 标记变化且尚未处理则处理。 */
   async reloadIfRequested(): Promise<boolean> {
+    await this.waitForPendingReload();
     const signature = this.markerSignature();
     if (!signature || signature === this.lastMarkerSignature) return false;
-    this.lastMarkerSignature = signature;
-    await this.reloadAll();
-    return true;
+    return this.enqueue(async () => {
+      const latest = this.markerSignature();
+      if (!latest || latest === this.lastMarkerSignature) return false;
+      this.lastMarkerSignature = latest;
+      await this.performReloadAll();
+      return true;
+    });
   }
 
   /** 显式 reload 全部受信任模块；旧模块先卸载，新文件失败时不会留下半套 provider。 */
   async reloadAll(): Promise<void> {
+    await this.enqueue(async () => {
+      this.lastMarkerSignature = this.markerSignature();
+      await this.performReloadAll();
+    });
+  }
+
+  private async performReloadAll(): Promise<void> {
     this.generation += 1;
     const files = this.listModuleFiles();
     const fileSet = new Set(files);
@@ -123,6 +158,81 @@ export class TrustedProviderLoader {
     }
     const loaded = [...this.modules.values()].filter((state) => state.state === "active").length;
     this.log("info", `[trusted-context] reloaded ${loaded} module(s) from ${this.directory}`);
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async waitForPendingReload(): Promise<void> {
+    const pending = this.pendingReload;
+    if (!pending) return;
+    try {
+      await pending;
+    } catch {
+      // 重载失败已由 scheduleReload 记录；本次 read 继续使用当前可用实例。
+    }
+  }
+
+  private startWatching(): void {
+    if (!this.watchEnabled || this.disposed) return;
+    try {
+      this.watcher = watch(this.directory, { persistent: false }, (_event, filename) => {
+        const name = filename ? String(filename) : "";
+        // 忽略状态文件/临时文件；只在直接 .mjs 或显式 .reload 标记变化时合并重载。
+        if (name && !name.endsWith(".mjs") && name !== TRUSTED_PROVIDER_RELOAD_MARKER) return;
+        this.scheduleReload(name || "directory");
+      });
+      this.watcher.on("error", (error) => {
+        this.log("warn", `[trusted-context] watcher error: ${errorText(error)}`);
+      });
+      this.watcher.unref?.();
+      this.log("info", `[trusted-context] watching ${this.directory} for module changes (HMR)`);
+    } catch (error) {
+      this.log("warn", `[trusted-context] cannot watch ${this.directory}: ${errorText(error)}`);
+    }
+  }
+
+  private scheduleReload(reason: string): void {
+    if (!this.watchEnabled || this.disposed) return;
+    if (this.reloadTimer) clearTimeout(this.reloadTimer);
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = undefined;
+      if (this.disposed) return;
+      const task = this.enqueue(async () => {
+        this.lastMarkerSignature = this.markerSignature();
+        await this.performReloadAll();
+        this.log("info", `[trusted-context] HMR reload triggered by ${reason}`);
+      }).catch((error) => {
+        this.log("warn", `[trusted-context] HMR reload failed: ${errorText(error)}`);
+      });
+      this.pendingReload = task;
+      void task.finally(() => {
+        if (this.pendingReload === task) this.pendingReload = null;
+      });
+    }, this.debounceMs);
+    this.reloadTimer.unref?.();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+      this.reloadTimer = undefined;
+    }
+    try {
+      this.watcher?.close();
+    } catch {
+      // ignore watcher close failures during shutdown
+    }
+    this.watcher = undefined;
+    await this.waitForPendingReload();
+    await this.enqueue(async () => {});
   }
 
   status(): TrustedProviderModuleState[] {

@@ -7,7 +7,10 @@ import {
   createCoreNativeContextProvider,
   type CoreNativeContextHandle,
 } from "../src/zcode-protocol/core-native-context.js";
-import { TRUSTED_PROVIDER_RELOAD_MARKER } from "../src/zcode-protocol/trusted-provider-loader.js";
+import {
+  isTrustedProviderWatchEnabled,
+  TRUSTED_PROVIDER_RELOAD_MARKER,
+} from "../src/zcode-protocol/trusted-provider-loader.js";
 
 const dirs: string[] = [];
 const handles: CoreNativeContextHandle[] = [];
@@ -46,6 +49,7 @@ describe("trusted in-process provider loader", () => {
     const handle = await createCoreNativeContextProvider({
       env: {},
       providersDir: dir,
+      watch: false,
       log: (_level, message) => logs.push(message),
     });
     expect(handle).not.toBeNull();
@@ -89,6 +93,7 @@ describe("trusted in-process provider loader", () => {
     const handle = await createCoreNativeContextProvider({
       env: {},
       providersDir: dir,
+      watch: false,
       warn: (message) => warnings.push(message),
     });
     handles.push(handle!);
@@ -119,7 +124,7 @@ describe("trusted in-process provider loader", () => {
       ].join("\n"),
       "utf8",
     );
-    const handle = await createCoreNativeContextProvider({ env: {}, providersDir: dir });
+    const handle = await createCoreNativeContextProvider({ env: {}, providersDir: dir, watch: false });
     handles.push(handle!);
     await expect(handle!.read({ sessionId: "sess_test" })).rejects.toBeInstanceOf(
       RequiredContextProviderError,
@@ -130,10 +135,40 @@ describe("trusted in-process provider loader", () => {
     const handle = await createCoreNativeContextProvider({
       env: {},
       providersDir: join(tempDir(), "does-not-exist"),
+      watch: false,
     });
     handles.push(handle!);
     expect(handle!.trustedProviders()).toEqual([]);
     const sections = await handle!.read({ sessionId: "sess_test" });
     expect(sections?.map((section) => section.name)).toEqual(["time_context"]);
+  });
+
+  it("auto reloads a changed .mjs when the watcher is enabled (HMR), with env kill switch", async () => {
+    const dir = tempDir();
+    writeModule(dir, "hmr.mjs", "hmr-v1");
+    const handle = await createCoreNativeContextProvider({
+      env: {},
+      providersDir: dir,
+      watch: true,
+    });
+    handles.push(handle!);
+    const trustedText = async () =>
+      (await handle!.read({ sessionId: "sess_test" }))?.find(
+        (section) => section.name === "trusted_context",
+      )?.text;
+    expect(await trustedText()).toBe("hmr-v1:none");
+
+    writeModule(dir, "hmr.mjs", "hmr-v2");
+    let latest: string | undefined;
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      latest = await trustedText();
+      if (latest === "hmr-v2:none") break;
+    }
+    expect(latest).toBe("hmr-v2:none");
+    expect(isTrustedProviderWatchEnabled({ ZCODE_DISABLE_PROVIDER_WATCH: "1" })).toBe(false);
+    expect(isTrustedProviderWatchEnabled({ ZCODE_DISABLE_PROVIDER_WATCH: "true" })).toBe(false);
+    expect(isTrustedProviderWatchEnabled({})).toBe(true);
   });
 });
