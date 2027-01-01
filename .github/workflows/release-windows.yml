@@ -1,4 +1,4 @@
-name: Release Windows (OSS)
+﻿name: Release Windows (OSS)
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-windows-x64:
     name: Build Windows x64 installer (unsigned)
-    runs-on: windows-latest
+    runs-on: windows-2022
     timeout-minutes: 120
     env:
       ZCODE_ENV: production
@@ -63,3 +63,4 @@ jobs:
           path: artifact/*
           if-no-files-found: error
           retention-days: 14
+
