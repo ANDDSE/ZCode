@@ -13,6 +13,17 @@
 
 ZCode 是 AI 编程工作台，提供桌面应用、浏览器界面和终端 Agent。本仓库包含客户端、后端服务、共享 UI，以及 Agent CLI 与运行时源码。
 
+## ZCode OSS fork
+
+这是 [zai-org/ZCode](https://github.com/zai-org/ZCode) 的社区 OSS fork（base v4.2.0），不是 Z.ai 官方发布渠道。当前 fork 增加了 core 托管的 runtime context / pre-step 提醒等改动；发布说明会列出每个版本的来源提交。
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- [Code signing policy](./CODE_SIGNING_POLICY.md)（签名范围、Authors / Reviewers / Approvers）
+- [Privacy policy](./PRIVACY.md)
+
 ## 更新
 
 - **2026-12-07**：更新至 ZCode v4.2.0 版本。
