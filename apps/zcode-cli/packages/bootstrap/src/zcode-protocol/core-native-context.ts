@@ -1,0 +1,175 @@
+/**
+ * ZCode 进程内 runtime-context 平台（v1）：
+ * - core-native time_context provider 在 core 进程内求值；
+ * - 与现有扩展 RPC provider 的 sections 合并，扩展侧仍是可选 provider；
+ * - core 内 required provider 失败按 RequiredContextProviderError fail-closed，其它错误跳过。
+ *
+ * 默认启用；`ZCODE_DISABLE_INPROCESS_CONTEXT=1` 可完全退回旧的 RPC-only 路径。
+ */
+import {
+  InProcessContextHost,
+  RequiredContextProviderError,
+  type RuntimeContextRequestContext,
+} from "@zcode/core";
+
+type CoreSection = { name: string; text: string };
+
+export interface CoreNativeContextInput {
+  sessionId: string;
+  signal?: AbortSignal;
+  traceContext?: unknown;
+  requestContext?: RuntimeContextRequestContext;
+}
+
+export type CoreNativeContextReader = (
+  input: CoreNativeContextInput,
+) => Promise<readonly CoreSection[] | null>;
+
+export interface CoreNativeContextOptions {
+  env?: Record<string, string | undefined>;
+  warn?: (message: string) => void;
+}
+
+export interface CoreNativeContextHandle {
+  read: CoreNativeContextReader;
+  dispose(): Promise<void>;
+}
+
+export function isCoreNativeContextEnabled(
+  env: Record<string, string | undefined> | undefined = process.env,
+): boolean {
+  const disabled =
+    env?.ZCODE_DISABLE_INPROCESS_CONTEXT ?? process.env.ZCODE_DISABLE_INPROCESS_CONTEXT;
+  return !(disabled === "1" || disabled === "true");
+}
+
+export function buildCoreTimeContext(
+  requestContext?: Pick<RuntimeContextRequestContext, "step">,
+  now = new Date(),
+): string {
+  const hour = now.getHours();
+  const period =
+    hour < 5
+      ? "深夜"
+      : hour < 8
+        ? "清晨"
+        : hour < 11
+          ? "上午"
+          : hour < 13
+            ? "中午"
+            : hour < 17
+              ? "下午"
+              : hour < 19
+                ? "傍晚"
+                : hour < 23
+                  ? "晚上"
+                  : "深夜";
+  const weekday = ["日", "一", "二", "三", "四", "五", "六"][now.getDay()];
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const step = requestContext?.step;
+  return `现在是 ${day}（周${weekday}，${period}）${step ? `；本轮第 ${step} 个模型步骤` : ""}。`;
+}
+
+function isRequiredContextError(error: unknown): boolean {
+  return (
+    error instanceof RequiredContextProviderError ||
+    (typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "REQUIRED_CONTEXT_PROVIDER_FAILED")
+  );
+}
+
+/** 创建 core-native provider host；禁用或激活失败时返回 null（调用方退回 RPC-only）。 */
+export async function createCoreNativeContextProvider(
+  options: CoreNativeContextOptions = {},
+): Promise<CoreNativeContextHandle | null> {
+  if (!isCoreNativeContextEnabled(options.env)) return null;
+  const host = new InProcessContextHost({
+    defaultTimeoutMs: 250,
+    log: (level, message) => {
+      if (level === "warn" || level === "error") options.warn?.(`[core-native-context] ${message}`);
+    },
+  });
+  const state = await host.activate("zcode-core-native", (ctx) => {
+    ctx.registerProvider({
+      id: "core-time-context",
+      order: 100,
+      required: false,
+      evaluate: ({ requestContext }) => [
+        { name: "time_context", text: buildCoreTimeContext(requestContext) },
+      ],
+    });
+  });
+  if (state !== "active") {
+    options.warn?.(`[core-native-context] host activation state=${state}; falling back to RPC`);
+    await host.dispose();
+    return null;
+  }
+  return {
+    read: (input) =>
+      host.read({
+        sessionId: input.sessionId,
+        ...(input.signal ? { signal: input.signal } : {}),
+        ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+      }),
+    dispose: () => host.dispose(),
+  };
+}
+
+/**
+ * 合并 RPC sections 与 core-native sections：
+ * - core-native section name 优先（旧扩展仍带 time_context 时不会重复）；
+ * - RPC sections 在前，core-native 新增 sections 在后；
+ * - 任一侧返回数组即视为“有结果”；两侧都 null 才返回 null；
+ * - core-native required 失败向上抛；RPC / 普通错误记一次 warn 后跳过。
+ */
+export function createCompositeRuntimeContextReader(options: {
+  coreNative: CoreNativeContextHandle;
+  rpc: CoreNativeContextReader;
+  warn?: (message: string) => void;
+}): CoreNativeContextReader {
+  let warnedRpc = false;
+  return async (input) => {
+    const [coreResult, rpcResult] = await Promise.allSettled([
+      options.coreNative.read(input),
+      options.rpc(input),
+    ]);
+    let coreSections: readonly CoreSection[] | null = null;
+    if (coreResult.status === "rejected") {
+      if (isRequiredContextError(coreResult.reason)) throw coreResult.reason;
+      options.warn?.(
+        `[core-native-context] core reader failed: ${coreResult.reason instanceof Error ? coreResult.reason.message : String(coreResult.reason)}`,
+      );
+    } else {
+      coreSections = coreResult.value;
+    }
+    let rpcSections: readonly CoreSection[] | null = null;
+    if (rpcResult.status === "rejected") {
+      if (!warnedRpc) {
+        warnedRpc = true;
+        options.warn?.(
+          `[core-native-context] RPC/provider reader failed; continuing with core sections: ${rpcResult.reason instanceof Error ? rpcResult.reason.message : String(rpcResult.reason)}`,
+        );
+      }
+    } else {
+      rpcSections = rpcResult.value;
+    }
+    return mergeRuntimeContextSections(rpcSections, coreSections);
+  };
+}
+
+export function mergeRuntimeContextSections(
+  rpcSections: readonly CoreSection[] | null,
+  coreSections: readonly CoreSection[] | null,
+): readonly CoreSection[] | null {
+  const coreArray = Array.isArray(coreSections) ? coreSections : null;
+  const rpcArray = Array.isArray(rpcSections) ? rpcSections : null;
+  if (!coreArray && !rpcArray) return null;
+  const coreNames = new Set((coreArray ?? []).map((section) => section.name));
+  const merged: CoreSection[] = [];
+  for (const section of rpcArray ?? []) {
+    if (!coreNames.has(section.name)) merged.push(section);
+  }
+  for (const section of coreArray ?? []) merged.push(section);
+  return merged;
+}

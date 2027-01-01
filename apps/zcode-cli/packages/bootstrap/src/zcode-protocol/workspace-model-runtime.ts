@@ -22,7 +22,10 @@ import {
 import { createProviderRuntimeHeadersPort } from "./provider-runtime-headers.js";
 import { offPeakLifecycleNotificationSchema } from "@zcode/shared";
 import { V4_NOTIFICATIONS } from "@zcode/shared/zcode-protocol-v4";
-import { createInProcessContextSpikeReader } from "./in-process-context-spike.js";
+import {
+  createCompositeRuntimeContextReader,
+  createCoreNativeContextProvider,
+} from "./core-native-context.js";
 
 export async function readWorkspacePresentation(
   context: ZCodeProtocolAgentServerContext,
@@ -86,16 +89,25 @@ export async function createWorkspaceZCodeApp(
   const providerRuntimeHeadersPort =
     options.providerRuntimeHeadersPort ?? createProviderRuntimeHeadersPort(context, workspace);
   const readReplyLanguage = options.readReplyLanguage ?? createReplyLanguageReader(context);
-  // Phase 1 spike: only when explicitly enabled and no caller override; failure falls back to RPC.
-  const inProcessSpikeReader = options.readRuntimeContext
+  // 进程内上下文平台 v1：core-native provider 与扩展 RPC provider 合并；
+  // 默认启用，ZCODE_DISABLE_INPROCESS_CONTEXT=1 或激活失败时退回 RPC-only。
+  const warnContext = (message: string) => context.logger?.warn(message);
+  const coreNativeContext = options.readRuntimeContext
     ? null
-    : await createInProcessContextSpikeReader({
-        workspacePath: workspace.workspacePath,
+    : await createCoreNativeContextProvider({
         env: context.deps.env as Record<string, string | undefined> | undefined,
-        warn: (message) => context.logger?.warn(message),
+        warn: warnContext,
       });
+  const rpcRuntimeContextReader = createRuntimeContextReader(context);
   const readRuntimeContext =
-    options.readRuntimeContext ?? inProcessSpikeReader ?? createRuntimeContextReader(context);
+    options.readRuntimeContext ??
+    (coreNativeContext
+      ? createCompositeRuntimeContextReader({
+          coreNative: coreNativeContext,
+          rpc: (input) => rpcRuntimeContextReader(input as Parameters<typeof rpcRuntimeContextReader>[0]),
+          warn: warnContext,
+        })
+      : rpcRuntimeContextReader);
   return context.deps.createZCodeApp({
     ...options,
     // Hook Trust 等对外字段用会话所属 workspace 的 key；受管 worktree 会话 = 项目 key。
@@ -182,17 +194,30 @@ function createReplyLanguageReader(
 function createRuntimeContextReader(
   context: ZCodeProtocolAgentServerContext,
 ): NonNullable<ZCodeAppOptions["readRuntimeContext"]> {
+  // 旧桌面 Host 的 schema 可能还不接受 requestContext。带元数据首次失败时回退一次
+  // 不带元数据的旧请求，并在本 reader 生命周期内记住；新 Host 首次即成功。
+  let hostSupportsRequestContext = true;
   return async ({ sessionId, signal, traceContext, requestContext }) => {
-    const result = await context.requestClient(
-      zcodeProtocolMethods.sessionReadRuntimeContext,
-      { sessionId, ...(requestContext ? { requestContext } : {}) },
-      zcodeSessionReadRuntimeContextResultSchema,
-      {
-        signal,
-        trace: protocolTraceFromTraceContext(traceContext),
-        timeoutMs: ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
-      },
-    );
+    const request = (params: { sessionId: string; requestContext?: typeof requestContext }) =>
+      context.requestClient(
+        zcodeProtocolMethods.sessionReadRuntimeContext,
+        params,
+        zcodeSessionReadRuntimeContextResultSchema,
+        {
+          signal,
+          trace: protocolTraceFromTraceContext(traceContext),
+          timeoutMs: ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS,
+        },
+      );
+    if (requestContext && hostSupportsRequestContext) {
+      try {
+        const result = await request({ sessionId, requestContext });
+        return result.sections;
+      } catch {
+        hostSupportsRequestContext = false;
+      }
+    }
+    const result = await request({ sessionId });
     return result.sections;
   };
 }

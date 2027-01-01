@@ -129,6 +129,17 @@ AgentRuntime.readRuntimeContext
 - 多个 provider 并行求值，按扩展注册顺序汇总 sections；单个 provider 的失败/超时/非法返回值跳过，其他 provider 不受影响。重复 section name 的 provider 结果整份跳过；全部 provider 都没有给出数组结果时返回 null。
 - 小谱 provider id 为 `aurabot`；真实 QQ 桥是 provider 的后端，不是核心状态的持有者。
 
+## 进程内平台 v1（混合读取）
+
+- `createWorkspaceZCodeApp` 默认创建 core-native `InProcessContextHost`，与扩展 RPC reader 并行读取：
+  - core-native v1 内置 `core-time-context` provider（`required: false`），输出 `time_context`：`当前时间（日期/星期/粗粒度时段）；本轮第 N 个模型步骤`，步骤来自 `requestContext.step`；
+  - 扩展 RPC 继续提供 `chat_scope / chat_activity / mood / memory / memory_vault / group_context`；`chat_activity` 只提供桥知道的 QQ 互动间隔，`time_context` 不再由桥输出；
+  - 合并规则：RPC sections 在前；core-native section 同名时优先 core-native（旧扩展仍带 `time_context` 时不重复）；core-native 新增 sections 追加在后；两侧都 null 才返回 null，任一侧返回数组（含 `[]`）即视为有结果；
+  - RPC 失败只 warn 一次并继续用 core-native sections；core-native required 失败向上抛（见下节）；普通 core 错误跳过。
+- `ZCODE_DISABLE_INPROCESS_CONTEXT=1|true` 可关闭 core-native host，退回 RPC-only（仍是旧 `time_context` 由桥提供的 v2 行为）。
+- 对旧桌面 Host（其 `session/readRuntimeContext` schema 不认识 `requestContext`）：RPC reader 带元数据首次失败时自动回退一次不带元数据的旧请求，并在本 reader 生命周期内记住；新 Host 首次即成功。因此只替换 `zcode.cjs` 时扩展 provider 仍能工作，但旧 Host 下扩展 provider 收不到 `requestContext`。
+- 生产 v1 只替换 agent bundle（`zcode.cjs`）；桌面 Host/extension-host 的 `requestContext` 透传需下一次完整桌面构建才生效。
+
 ## 错误与失败语义（Phase 3）
 
 - `null`：没有 provider、或本次没有 provider 给出数组结果 → 跳过本次，不清空旧快照。
