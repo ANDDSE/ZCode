@@ -269,7 +269,12 @@ export class ExtensionRegistry {
         try {
           const result = await withTimeout(
             Promise.resolve(
-              runAsPlugin(task.pluginId, () => task.provider({ sessionId: input.sessionId })),
+              runAsPlugin(task.pluginId, () =>
+                task.provider({
+                  sessionId: input.sessionId,
+                  ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+                }),
+              ),
             ),
             1_500,
             `runtime context provider ${task.id} timed out`,

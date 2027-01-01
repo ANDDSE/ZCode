@@ -35,6 +35,7 @@ import {
 import { querySourceForTask } from "./turn-model-step-usage.js";
 import { commitTurnRequestEntries } from "./turn-output-token-continuation.js";
 import type { TurnRequestState } from "./turn-loop-state.js";
+import type { RuntimeContextRequestContext } from "../types.js";
 import { countContextPrefixMessages, traceContextToLogContext } from "../deps.js";
 import type { Model, OutputStylePromptConfig } from "../deps.js";
 import type { RuntimeMessageEntry } from "../../agent/message-history.js";
@@ -377,6 +378,7 @@ export async function appendRequestAnnouncements(
   state: TurnRequestState,
   traceContext: TraceContext,
   signal?: AbortSignal,
+  requestContext?: RuntimeContextRequestContext,
 ): Promise<void> {
   const sessionContext = await resolveSessionContextAnnouncement(
     runtime,
@@ -390,6 +392,7 @@ export async function appendRequestAnnouncements(
     state.entries,
     traceContext,
     signal,
+    requestContext,
   );
   throwIfTurnAborted(signal);
   await persistAnnouncements(
@@ -409,6 +412,7 @@ async function readCurrentRuntimeContext(
   entries: readonly RuntimeMessageEntry[],
   traceContext: TraceContext,
   signal?: AbortSignal,
+  requestContext?: RuntimeContextRequestContext,
 ): Promise<RuntimeAttachmentEntry[]> {
   const read = runtime.readRuntimeContext;
   if (!read || querySourceForTask(runtime.config.taskType) !== "main_turn") return [];
@@ -417,6 +421,7 @@ async function readCurrentRuntimeContext(
       sessionId: runtime.sessionId,
       signal,
       traceContext,
+      ...(requestContext ? { requestContext } : {}),
     });
     if (sections === null) return [];
     const entry = buildRuntimeContextAnnouncement(entries, sections);

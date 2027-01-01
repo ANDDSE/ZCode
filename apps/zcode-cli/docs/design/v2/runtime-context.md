@@ -105,17 +105,18 @@ CLI core → Host 反向请求 → 扩展宿主插件取值：
 ```text
 AgentRuntime.readRuntimeContext
   → bootstrap `createRuntimeContextReader`（仿 createReplyLanguageReader）
-  → context.requestClient("session/readRuntimeContext", { sessionId })
+  → context.requestClient("session/readRuntimeContext", { sessionId, requestContext? })
   → ZCodeAgentService client.onRequest 分支
-  → options.resolveRuntimeContext({ sessionId })
-  → IExtensionsService.readRuntimeContext({ sessionId })
+  → options.resolveRuntimeContext(sessionId, requestContext?)
+  → IExtensionsService.readRuntimeContext({ sessionId, requestContext? })
   → Window Host → 扩展进程 extension-host 频道 readRuntimeContext
   → 扩展进程按声明顺序激活并求值所有 runtimeContextProviders
   → 小谱 provider 调本机 QQ 桥读取当前 sections
   → { sections: RuntimeContextSection[] | null }
 ```
 
-- 新协议方法参数/结果 schema 加在 `shared/src/zcode-protocol/index.ts`，与 `session/readReplyLanguage` 同型：`{ sessionId }` → `{ sections: RuntimeContextSection[] | null }`。
+- 新协议方法参数/结果 schema 加在 `shared/src/zcode-protocol/index.ts`，与 `session/readReplyLanguage` 同型：`{ sessionId, requestContext? }` → `{ sections: RuntimeContextSection[] | null }`。
+- `requestContext` 是只读请求元信息：`{ turnId, step, modelSelection: { providerId, modelId } }`。`turnId` 是当前 turn 的稳定字符串 id（ZCode 的 TurnId；DSH 用数字 turn）；`step` 是当前模型请求在本 turn 内的 1-based 序号（`modelStepCount + 1`）；`modelSelection` 是本次请求绑定的 provider/model。字段可选，旧调用方仍可只发 `sessionId`。
 - CLI 侧读取超时 3,500ms；Window Host 到扩展进程等待上限 2,800ms；扩展进程每个 provider 独立超时 1,500ms。读取失败原样 reject，由 core 跳过本次公告。
 - Host 侧 `resolveRuntimeContext` 只在桌面本机注入；远程/Web 未注入时回 `{ sections: null }`。没有任何已声明 provider、或本次所有 provider 都失败/超时/返回非法结果时返回 `{ sections: null }`，不当作清空。
 - Window Host 返回的 sections 必须经共享 schema 校验（name 1–128 字符且唯一；text 非空，单段与总长度有上限）。不合法结果视为读取失败（`null`），不写任何东西。
@@ -123,8 +124,8 @@ AgentRuntime.readRuntimeContext
 ### 通用 provider 注册
 
 - 插件清单 `extension.runtimeContextProviders: [{ id, title? }]` 声明 provider；id 本地唯一。
-- 扩展代码在 `activate(ctx)` 中调用 `ctx.runtimeContext.register(id, provider)`；provider 接收 `{ sessionId }`，返回 `{ sections: RuntimeContextProviderSection[] | null }` 或 Promise。未声明的 id 抛 `not-declared`，停用时自动注销。
-- 扩展宿主进程在专用 `extension-host` 频道提供 `readRuntimeContext({ sessionId })`；Window Host 调用它，不再借用可见命令。扩展 API 版本升至 1.5.0。
+- 扩展代码在 `activate(ctx)` 中调用 `ctx.runtimeContext.register(id, provider)`；provider 接收 `{ sessionId, requestContext? }`，返回 `{ sections: RuntimeContextProviderSection[] | null }` 或 Promise。未声明的 id 抛 `not-declared`，停用时自动注销。
+- 扩展宿主进程在专用 `extension-host` 频道提供 `readRuntimeContext({ sessionId, requestContext? })`；Window Host 调用它，不再借用可见命令。扩展 API 版本升至 1.5.0。
 - 多个 provider 并行求值，按扩展注册顺序汇总 sections；单个 provider 的失败/超时/非法返回值跳过，其他 provider 不受影响。重复 section name 的 provider 结果整份跳过；全部 provider 都没有给出数组结果时返回 null。
 - 小谱 provider id 为 `aurabot`；真实 QQ 桥是 provider 的后端，不是核心状态的持有者。
 

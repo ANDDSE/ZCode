@@ -27,5 +27,17 @@ describe("in-process context spike wiring", () => {
     expect(first?.[0]?.text).toContain("/tmp/ws");
     expect(second?.[0]).toEqual(first?.[0]);
     expect(second?.map((section) => section.name)).toEqual(first?.map((section) => section.name));
+
+    const withRequestContext = await reader!({
+      sessionId: "sess_spike",
+      requestContext: {
+        turnId: "turn_1",
+        step: 2,
+        modelSelection: { providerId: "provider", modelId: "model" },
+      },
+    });
+    expect(withRequestContext?.[1]?.text).toContain("turn=turn_1");
+    expect(withRequestContext?.[1]?.text).toContain("step=2");
+    expect(withRequestContext?.[1]?.text).toContain("model=provider/model");
   });
 });

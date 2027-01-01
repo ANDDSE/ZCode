@@ -23,6 +23,7 @@ export type {
   PromptAdmissionReceipt,
   PermissionDecisionResult,
   ProviderRuntimeHeadersPort,
+  RuntimeContextRequestContext,
   ResumeSessionOptions,
   ResumeSessionResult,
   StopActiveForegroundExecutionOptions,

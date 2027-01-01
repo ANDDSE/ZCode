@@ -6,6 +6,7 @@
  */
 import { normalizeRuntimeContextSections } from "./runtime-context.js";
 import type { RuntimeContextSection } from "../../agent/message-history.js";
+import type { RuntimeContextRequestContext } from "../types.js";
 
 export type InProcessProviderState = "pending" | "activating" | "active" | "failed" | "unloading" | "disposed";
 export type InProcessDisposer = () => void | Promise<void>;
@@ -13,6 +14,8 @@ export type InProcessDisposer = () => void | Promise<void>;
 export interface InProcessProviderContext {
   sessionId: string;
   signal?: AbortSignal;
+  /** 只读请求元信息（turnId / step / modelSelection）；由 runtime 提供。 */
+  requestContext?: RuntimeContextRequestContext;
 }
 
 export type InProcessProviderResult = readonly RuntimeContextSection[] | null;

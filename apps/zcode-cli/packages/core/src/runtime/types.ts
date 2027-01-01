@@ -373,6 +373,15 @@ export interface MemoryRuntimeConfig {
 
 export type McpStartupPolicy = "blocking" | "background";
 
+/** 只读请求元信息：传给 runtime-context provider，用于按步骤/模型决定上下文。 */
+export interface RuntimeContextRequestContext {
+  /** 当前 turn 的稳定 id（ZCode 用字符串 TurnId，与 DSH 的数字 turn 不同）。 */
+  turnId: string;
+  /** 当前模型请求在本 turn 内的 1-based 序号。 */
+  step: number;
+  modelSelection: { providerId: string; modelId: string };
+}
+
 export interface AgentRuntimeDeps {
   /** 只读目录入口；必须同步读取内存，不在请求收集阶段进行 I/O。 */
   getAgentDefinitions?: GetAgentDefinitions;
@@ -405,6 +414,8 @@ export interface AgentRuntimeDeps {
     sessionId: SessionId;
     signal?: AbortSignal;
     traceContext: TraceContext;
+    /** 只读请求元信息：当前 turn、1-based model step、当前模型选择。 */
+    requestContext?: RuntimeContextRequestContext;
   }) => Promise<readonly RuntimeContextSection[] | null>;
   permissionService?: PermissionService;
   permissionBroker?: PermissionBrokerPort;

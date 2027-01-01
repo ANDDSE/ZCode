@@ -530,7 +530,10 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const value = await Promise.race([
-          target.host.readRuntimeContext({ sessionId: input.sessionId }),
+          target.host.readRuntimeContext({
+            sessionId: input.sessionId,
+            ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+          }),
           new Promise<undefined>((resolve) => {
             timer = setTimeout(() => resolve(undefined), 2_800);
             timer.unref?.();

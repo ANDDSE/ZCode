@@ -4,13 +4,14 @@
  * 仅在 ZCODE_INPROCESS_CONTEXT_SPIKE=1 时启用；默认仍走原来的 Host/扩展 RPC 读取。
  * 这两个 provider 是验证用假数据，不代表正式上下文来源；没有扩展 port 能力。
  */
-import { InProcessContextHost } from "@zcode/core";
+import { InProcessContextHost, type RuntimeContextRequestContext } from "@zcode/core";
 
 type SpikeSection = { name: string; text: string };
 type SpikeReader = (input: {
   sessionId: string;
   signal?: AbortSignal;
   traceContext?: unknown;
+  requestContext?: RuntimeContextRequestContext;
 }) => Promise<readonly SpikeSection[] | null>;
 
 export interface InProcessContextSpikeOptions {
@@ -56,7 +57,10 @@ export async function createInProcessContextSpikeReader(
     ctx.registerProvider({
       id: "spike-clock",
       order: 110,
-      evaluate: () => [{ name: "spike_inprocess_time", text: `进程内 provider 测试：当前 ${localDateTimePeriod()}` }],
+      evaluate: ({ requestContext }) => [{
+        name: "spike_inprocess_time",
+        text: `进程内 provider 测试：当前 ${localDateTimePeriod()}；turn=${requestContext?.turnId ?? "?"}；step=${requestContext?.step ?? "?"}；model=${requestContext ? `${requestContext.modelSelection.providerId}/${requestContext.modelSelection.modelId}` : "?"}`,
+      }],
     });
     ctx.effect(() => () => {
       // 仅用于验证 effect 生命周期；host 在本 PoC 中跟随 app 进程生命周期。
@@ -67,5 +71,10 @@ export async function createInProcessContextSpikeReader(
     await host.dispose();
     return null;
   }
-  return (input) => host.read({ sessionId: input.sessionId, ...(input.signal ? { signal: input.signal } : {}) });
+  return (input) =>
+    host.read({
+      sessionId: input.sessionId,
+      ...(input.signal ? { signal: input.signal } : {}),
+      ...(input.requestContext ? { requestContext: input.requestContext } : {}),
+    });
 }

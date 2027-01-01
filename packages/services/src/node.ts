@@ -1287,6 +1287,7 @@ export function createLocalServices(options: {
   /** Desktop Host 注入的原生运行时上下文 provider；远端/Web 不注入，CLI 跳过本次。 */
   resolveRuntimeContext?: (
     sessionId: string,
+    requestContext?: import("@zcode/shared").RuntimeContextRequestContext,
   ) => Promise<readonly import("@zcode/shared").RuntimeContextSection[] | null>;
   /** Desktop Host 请求 Main 登记 Agent 已授权的精确本地视频路径。 */
   authorizeLocalMediaPreviewPath?: (path: string) => Promise<string>;

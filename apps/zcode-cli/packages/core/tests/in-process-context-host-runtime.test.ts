@@ -67,9 +67,20 @@ describe("in-process context host + core projection", () => {
         evaluate: () => [{ name: "time_context", text: `现在是${live}` }],
       });
     });
-    const runtime = createRuntime({ readRuntimeContext: ({ sessionId: sid }) => host.read({ sessionId: sid }) });
+    const seenRequestContexts: Array<Record<string, unknown> | undefined> = [];
+    const runtime = createRuntime({
+      readRuntimeContext: async ({ sessionId: sid, requestContext }) => {
+        seenRequestContexts.push(requestContext as Record<string, unknown> | undefined);
+        return host.read({ sessionId: sid, ...(requestContext ? { requestContext } : {}) });
+      },
+    });
     await runtime.executeTurn("first");
     await runtime.executeTurn("second");
+    expect(seenRequestContexts[0]).toMatchObject({
+      step: 1,
+      modelSelection: { providerId: expect.any(String), modelId: expect.any(String) },
+    });
+    expect(typeof seenRequestContexts[0]?.turnId).toBe("string");
     expect(contextEntries(runtime)).toHaveLength(1);
     expect(contextEntries(runtime)[0]?.metadata.runtimeContextSnapshot?.sections).toEqual([
       { name: "chat_scope", text: "当前聊天：private:test" },
@@ -89,7 +100,7 @@ describe("in-process context host + core projection", () => {
     await host.dispose();
   });
 
-  it("shows the current port swallows a required-provider failure and passes no turn/step context", async () => {
+  it("shows the current port still swallows a required-provider failure even with request metadata", async () => {
     const seen: Array<Record<string, unknown>> = [];
     const runtime = createRuntime({
       readRuntimeContext: async (input) => {
@@ -99,7 +110,16 @@ describe("in-process context host + core projection", () => {
     });
     await runtime.executeTurn("still runs");
     expect(seen).toHaveLength(1);
-    expect(Object.keys(seen[0] ?? {}).sort()).toEqual(["sessionId", "signal", "traceContext"]);
+    expect(Object.keys(seen[0] ?? {}).sort()).toEqual([
+      "requestContext",
+      "sessionId",
+      "signal",
+      "traceContext",
+    ]);
+    expect(seen[0]?.requestContext).toMatchObject({
+      step: 1,
+      modelSelection: { providerId: expect.any(String), modelId: expect.any(String) },
+    });
     expect(contextEntries(runtime)).toHaveLength(0);
     expect(requests).toHaveLength(1);
   });

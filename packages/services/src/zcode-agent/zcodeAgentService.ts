@@ -99,6 +99,7 @@ import {
   zcodeSessionReadReplyLanguageParamsSchema,
   zcodeSessionReadRuntimeContextParamsSchema,
   zcodeSessionReadRuntimeContextResultSchema,
+  type RuntimeContextRequestContext,
   type RuntimeContextSection,
   type SubagentRuntimeConfig,
   ZCODE_SESSION_RUNTIME_PREFERENCES_REQUEST_TIMEOUT_MS,
@@ -1178,6 +1179,7 @@ interface CreateZCodeAgentServiceBaseOptions extends Omit<
    */
   resolveRuntimeContext?: (
     sessionId: string,
+    requestContext?: RuntimeContextRequestContext,
   ) => Promise<readonly RuntimeContextSection[] | null>;
   sessionRuntimePreferencesAuthority?: "local" | "external";
   prepareProjectExecution?: (
@@ -3044,7 +3046,7 @@ export function createZCodeAgentService(
             void client.respond(request.id, { sections: null }).catch(() => {});
             return;
           }
-          void resolve(parsed.data.sessionId)
+          void resolve(parsed.data.sessionId, parsed.data.requestContext)
             .then((sections) => {
               const checked = zcodeSessionReadRuntimeContextResultSchema.safeParse({
                 sections: sections ?? null,

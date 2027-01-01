@@ -50,6 +50,7 @@ export interface IExtensionsService {
    */
   readRuntimeContext(input: {
     sessionId: string;
+    requestContext?: import("@zcode/shared").RuntimeContextRequestContext;
   }): Promise<readonly import("@zcode/shared").RuntimeContextSection[] | null>;
   /**
    * composer.mention 的候选项（§16.6）：command 条目调扩展命令，tool 条目调 CLI plugins/mentionItems

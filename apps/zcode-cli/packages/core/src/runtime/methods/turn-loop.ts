@@ -207,6 +207,11 @@ export async function runRegularTurnLoop(
       state.turnRequestState,
       state.turnTraceContext,
       state.turnAbortSignal,
+      {
+        turnId: state.turnId,
+        step: state.modelStepCount + 1,
+        modelSelection: { providerId: state.model.providerId, modelId: state.model.modelId },
+      },
     );
     const requestEntries = [...state.turnRequestState.entries];
     const prepared = prepareRuntimeProviderRequest(this, {

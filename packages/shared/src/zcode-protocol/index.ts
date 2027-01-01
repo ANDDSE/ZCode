@@ -2220,8 +2220,21 @@ export const runtimeContextSectionsSchema = z
     }
   });
 export type RuntimeContextSection = z.infer<typeof runtimeContextSectionSchema>;
+export const runtimeContextRequestContextSchema = z
+  .object({
+    turnId: nonEmptyString,
+    step: z.number().int().positive(),
+    modelSelection: z
+      .object({ providerId: nonEmptyString, modelId: nonEmptyString })
+      .strict(),
+  })
+  .strict();
+export type RuntimeContextRequestContext = z.infer<typeof runtimeContextRequestContextSchema>;
 export const zcodeSessionReadRuntimeContextParamsSchema = z
-  .object({ sessionId: nonEmptyString })
+  .object({
+    sessionId: nonEmptyString,
+    requestContext: runtimeContextRequestContextSchema.optional(),
+  })
   .strict();
 export const zcodeSessionReadRuntimeContextResultSchema = z
   .object({ sections: runtimeContextSectionsSchema.nullable() })

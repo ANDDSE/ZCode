@@ -182,10 +182,10 @@ function createReplyLanguageReader(
 function createRuntimeContextReader(
   context: ZCodeProtocolAgentServerContext,
 ): NonNullable<ZCodeAppOptions["readRuntimeContext"]> {
-  return async ({ sessionId, signal, traceContext }) => {
+  return async ({ sessionId, signal, traceContext, requestContext }) => {
     const result = await context.requestClient(
       zcodeProtocolMethods.sessionReadRuntimeContext,
-      { sessionId },
+      { sessionId, ...(requestContext ? { requestContext } : {}) },
       zcodeSessionReadRuntimeContextResultSchema,
       {
         signal,
