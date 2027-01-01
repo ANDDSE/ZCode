@@ -2,7 +2,9 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createPackage, extractFile } from "@electron/asar";
 import {
+  fastScrubAsarSourceMapsInPlace,
   removeSourceMapFilesInDirectory,
   stripSourceMappingUrlComments,
   stripSourceMappingUrlCommentsInDirectory,
@@ -47,6 +49,36 @@ describe("packaged sourcemap cleanup", () => {
       expect(readFileSync(cssFile, "utf8")).toBe(".x{color:red}");
       expect(readFileSync(jsonFile, "utf8")).toBe('{"sourceMappingURL":"keep"}');
       expect(existsSync(mapFile)).toBe(false);
+    } finally {
+      rmSync(rootDir, { force: true, recursive: true });
+    }
+  });
+
+  it("fast scrub 应原地掩码 asar 内的 sourceMappingURL 并保持文件大小", async () => {
+    const rootDir = mkdtempSync(resolve(tmpdir(), "zcode-sourcemap-asar-test-"));
+    try {
+      const srcDir = resolve(rootDir, "src");
+      mkdirSync(srcDir, { recursive: true });
+      writeFileSync(
+        resolve(srcDir, "index.js"),
+        "console.log('ok');\n//# sourceMappingURL=index.js.map\n",
+      );
+      writeFileSync(resolve(srcDir, "package.json"), '{"name":"fixture"}');
+      const asarPath = resolve(rootDir, "fixture.asar");
+      await createPackage(srcDir, asarPath);
+      const before = readFileSync(asarPath);
+      const result = fastScrubAsarSourceMapsInPlace(asarPath);
+      expect(result).toMatchObject({
+        fallback: false,
+        mapFiles: 0,
+        filesChanged: 1,
+        referencesRemoved: 1,
+      });
+      const after = readFileSync(asarPath);
+      expect(after.length).toBe(before.length);
+      const content = extractFile(asarPath, "index.js").toString("utf8");
+      expect(content).not.toContain("sourceMappingURL");
+      expect(content).toContain("console.log('ok');");
     } finally {
       rmSync(rootDir, { force: true, recursive: true });
     }
