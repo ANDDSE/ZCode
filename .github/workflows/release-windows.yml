@@ -40,6 +40,9 @@ jobs:
 
       - name: Build desktop bundle and Windows installer
         shell: pwsh
+        env:
+          # Keep Windows PowerShell 5.1 child processes (Expand-Archive) on the built-in module path, not pwsh 7 modules.
+          PSModulePath: 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
         run: |
           pnpm --filter @zcode/desktop run bundle -- --os win --arch x64
 
@@ -63,4 +66,5 @@ jobs:
           path: artifact/*
           if-no-files-found: error
           retention-days: 14
+
 
