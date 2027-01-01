@@ -87,5 +87,14 @@ describe("core-native runtime context platform v1", () => {
       rpc: async () => [{ name: "chat_scope", text: "chat" }],
     });
     await expect(requiredReader({ sessionId: "s" })).rejects.toBeInstanceOf(RequiredContextProviderError);
+
+    // required failure 也可能来自扩展 RPC reader（不是 core-native）；同样必须 fail-closed。
+    const rpcRequiredReader = createCompositeRuntimeContextReader({
+      coreNative: { read: async () => [{ name: "time_context", text: "core time" }], dispose: async () => {} },
+      rpc: async () => {
+        throw new RequiredContextProviderError("ext-required", "required extension provider failed");
+      },
+    });
+    await expect(rpcRequiredReader({ sessionId: "s" })).rejects.toBeInstanceOf(RequiredContextProviderError);
   });
 });

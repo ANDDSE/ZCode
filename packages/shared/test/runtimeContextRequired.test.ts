@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  encodeRequiredContextProviderError,
+  isRequiredRuntimeContextProviderError,
   isRequiredRuntimeContextProviderAllowed,
+  requiredContextProviderFailureFromError,
   runtimeContextProviderResultSchema,
   RequiredRuntimeContextProviderError,
 } from "../src/extension-host/runtimeContext.js";
@@ -51,5 +54,20 @@ describe("extension runtime-context required admission", () => {
     expect(error.code).toBe("REQUIRED_CONTEXT_PROVIDER_FAILED");
     expect(error.providerId).toBe("memory");
     expect(error.message).toBe("boom");
+    expect(isRequiredRuntimeContextProviderError(error)).toBe(true);
+    expect(
+      isRequiredRuntimeContextProviderError({
+        code: "REQUIRED_CONTEXT_PROVIDER_FAILED",
+        providerId: "memory",
+        message: "cross-bundle copy",
+      }),
+    ).toBe(true);
+    expect(isRequiredRuntimeContextProviderError(new Error("boom"))).toBe(false);
+    const wire = new Error(encodeRequiredContextProviderError("memory", "lost props | kept message"));
+    expect(requiredContextProviderFailureFromError(wire)).toEqual({
+      providerId: "memory",
+      message: "lost props | kept message",
+    });
+    expect(isRequiredRuntimeContextProviderError(wire)).toBe(true);
   });
 });

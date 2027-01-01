@@ -29,7 +29,9 @@ import {
 } from "@zcode/shared/conversation-telemetry";
 import { resolveWorkspaceTelemetryDetail, type RendererTelemetryEventPayload } from "@zcode/shared";
 import { isAuxiliarySessionKind } from "@zcode/shared";
-import { RequiredRuntimeContextProviderError } from "@zcode/shared/extension-host";
+import {
+  requiredContextProviderFailureFromError,
+} from "@zcode/shared/extension-host";
 import { createAppControlReverseRpc } from "#src/app-control/index.js";
 import type { AppControlService } from "#src/app-control/contract.js";
 import { SessionControlError } from "@zcode/session-control/contracts";
@@ -3058,11 +3060,12 @@ export function createZCodeAgentService(
               );
             })
             .catch((error) => {
-              if (error instanceof RequiredRuntimeContextProviderError) {
+              const failure = requiredContextProviderFailureFromError(error);
+              if (failure) {
                 return client
                   .respond(request.id, {
                     sections: null,
-                    requiredFailure: { providerId: error.providerId, message: error.message },
+                    requiredFailure: failure,
                   })
                   .catch(() => {});
               }

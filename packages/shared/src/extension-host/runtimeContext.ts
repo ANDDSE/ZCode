@@ -69,6 +69,48 @@ export class RequiredRuntimeContextProviderError extends Error {
   }
 }
 
+/** 跨 RPC 边界可能只保留 Error.message；用该前缀把 providerId 与原因带过去。 */
+export const REQUIRED_CONTEXT_PROVIDER_ERROR_PREFIX = "REQUIRED_CONTEXT_PROVIDER_FAILED|";
+
+export function encodeRequiredContextProviderError(providerId: string, message: string): string {
+  return `${REQUIRED_CONTEXT_PROVIDER_ERROR_PREFIX}${providerId}|${message}`;
+}
+
+/** 从任意跨层错误中还原 required 失败的 providerId 与 message；非 required 失败返回 null。 */
+export function requiredContextProviderFailureFromError(
+  error: unknown,
+): { providerId: string; message: string } | null {
+  if (error instanceof RequiredRuntimeContextProviderError) {
+    return { providerId: error.providerId, message: error.message };
+  }
+  if (typeof error === "object" && error !== null) {
+    const code = (error as { code?: unknown }).code;
+    const providerId = (error as { providerId?: unknown }).providerId;
+    const message = (error as { message?: unknown }).message;
+    if (code === "REQUIRED_CONTEXT_PROVIDER_FAILED" && typeof providerId === "string") {
+      return { providerId, message: typeof message === "string" ? message : "required context provider failed" };
+    }
+    if (
+      typeof message === "string" &&
+      message.startsWith(REQUIRED_CONTEXT_PROVIDER_ERROR_PREFIX)
+    ) {
+      const rest = message.slice(REQUIRED_CONTEXT_PROVIDER_ERROR_PREFIX.length);
+      const separator = rest.indexOf("|");
+      if (separator > 0) {
+        return { providerId: rest.slice(0, separator), message: rest.slice(separator + 1) };
+      }
+    }
+  }
+  return null;
+}
+
+/** 跨 bundle/进程边界时 instanceof 可能失效，按稳定 code+providerId 识别同一个错误。 */
+export function isRequiredRuntimeContextProviderError(
+  error: unknown,
+): error is RequiredRuntimeContextProviderError {
+  return requiredContextProviderFailureFromError(error) !== null;
+}
+
 /**
  * required extension provider 准入列表：逗号分隔的 `providerId` 或 `pluginId:providerId`。
  * 未配置时没有任何 extension provider 可以声明 required（默认仍全部 optional）。

@@ -203,6 +203,9 @@ export function createCompositeRuntimeContextReader(options: {
     }
     let rpcSections: readonly CoreSection[] | null = null;
     if (rpcResult.status === "rejected") {
+      // 扩展 required 失败经 RPC reader 抛出 RequiredContextProviderError 时，不能当作可选 RPC
+      // 失败吞掉；继续向上，让 core 在模型请求前 fail-closed。
+      if (isRequiredContextError(rpcResult.reason)) throw rpcResult.reason;
       if (!warnedRpc) {
         warnedRpc = true;
         options.warn?.(
