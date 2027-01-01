@@ -6,6 +6,7 @@ import type {
 } from "#src/extension-host/capabilities.js";
 import type { ResolvedScope, ScopeInput, SlotItemPatch } from "#src/extension-host/slots.js";
 import type { ViewDefinition, ViewServerFactory } from "#src/extension-host/views.js";
+import type { RuntimeContextProvider } from "#src/extension-host/runtimeContext.js";
 
 // ExtensionContext（docs/plugins/extension-host.md §7.1、§7.4）是唯一定义：
 // 扩展进程运行时用 `satisfies ExtensionContext` 钉住；P3 的类型包从这里导出。
@@ -38,6 +39,10 @@ export interface ExtensionLocalContext {
   };
   readonly commands: {
     register(id: string, run: (call: CommandCall) => unknown): Disposable;
+  };
+  /** 声明式运行时上下文 provider；只在清单的 `extension.runtimeContextProviders` 里声明过的 id 可注册。 */
+  readonly runtimeContext: {
+    register(id: string, provider: RuntimeContextProvider): Disposable;
   };
   readonly slots: {
     update(itemId: string, patch: SlotItemPatch, scope?: ScopeInput): void;

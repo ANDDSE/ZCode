@@ -13,7 +13,7 @@ import { extensionGrantSchema, extensionProtocolsSchema } from "#src/extension-h
  * 1.4.0（P3e）：插件项目里的会话可以由插件回答审批与提问、切换权限模式（onDidChangeInteractions、
  *   resolveInteraction、setPermissionMode）；createSession 可带 mode；档位 sessions.fullAccess（完全访问）。
  */
-export const EXTENSION_API_VERSION = "1.4.0";
+export const EXTENSION_API_VERSION = "1.5.0";
 
 /** 清单里各种 id：小写字母、数字、`.`、`_`、`-`。全局 id 是 `<pluginId>/<id>`。 */
 export const extensionLocalIdSchema = z
@@ -65,6 +65,12 @@ const extensionEnginesSchema = z.strictObject({
   zcode: z.string().regex(ENGINE_RANGE_PATTERN, "engines.zcode must be ^x.y.z or x.y.z"),
 });
 
+/** 运行时上下文 provider：id 本地唯一，title 仅用于诊断/后续 UI，不参与调用。 */
+const runtimeContextProviderSchema = z.strictObject({
+  id: extensionLocalIdSchema,
+  title: localizedTextSchema.optional(),
+});
+
 /** 第一步：只读 engines.zcode，其余字段原样放过。 */
 const extensionEnginesProbeSchema = z.object({
   engines: z.object({
@@ -82,6 +88,8 @@ export const extensionManifestSchema = z
     grants: z.array(extensionGrantSchema).optional(),
     /** 插件读会话投影所按的协议版本（§17.6）。 */
     protocols: extensionProtocolsSchema.optional(),
+    /** 声明由本扩展进程在每次模型请求前求值的运行时上下文 provider。 */
+    runtimeContextProviders: z.array(runtimeContextProviderSchema).optional(),
     contributes: z
       .strictObject({
         commands: z.array(commandSchema).optional(),
@@ -122,6 +130,17 @@ export const extensionManifestSchema = z
           message: `activation event refers to an undeclared id: ${event}`,
         });
       }
+    });
+    const providers = new Set<string>();
+    manifest.runtimeContextProviders?.forEach((provider, index) => {
+      if (providers.has(provider.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["runtimeContextProviders", index, "id"],
+          message: `duplicate runtime context provider id: ${provider.id}`,
+        });
+      }
+      providers.add(provider.id);
     });
   });
 export type ExtensionManifest = z.infer<typeof extensionManifestSchema>;

@@ -527,29 +527,16 @@ export function createWindowHostExtensions(deps: WindowHostExtensionsDeps): Wind
     async readRuntimeContext(input): Promise<readonly RuntimeContextSection[] | null> {
       const target = connection;
       if (!target) return null;
-      const command = table.plugins
-        .flatMap((plugin) => (plugin.extension?.state === "ok" ? plugin.extension.commands : []))
-        .find(
-          (candidate) =>
-            candidate.pluginId.startsWith("aurabot@") &&
-            candidate.id.endsWith("/runtime-context"),
-        );
-      if (!command) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const value = await Promise.race([
-          target.host.executeCommand({
-            commandId: command.id,
-            scope: { kind: "app" },
-            args: { sessionId: input.sessionId },
-          }),
+          target.host.readRuntimeContext({ sessionId: input.sessionId }),
           new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), 1_500);
+            timer = setTimeout(() => resolve(undefined), 2_800);
             timer.unref?.();
           }),
         ]);
-        if (!value || typeof value !== "object" || !("sections" in value)) return null;
-        const raw = (value as { sections?: unknown }).sections;
+        const raw = value?.sections;
         if (raw === null) return null;
         const parsed = runtimeContextSectionsSchema.safeParse(raw);
         return parsed.success ? parsed.data : null;

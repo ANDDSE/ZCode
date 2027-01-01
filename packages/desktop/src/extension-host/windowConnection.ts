@@ -60,6 +60,7 @@ export function connectWindowHost(params: {
     setDeclarations: (declarations) =>
       params.registry.setDeclarations(extensionDeclarationsSchema.parse(declarations)),
     executeCommand: (input) => params.registry.executeCommand(commandInvocationSchema.parse(input)),
+    readRuntimeContext: (input) => params.registry.readRuntimeContext(input),
     // 新连上的一方先收一份快照，再收增量。
     onDynamicContributions: () =>
       ((listener: (message: ContributionMessage) => void) => {

@@ -98,7 +98,7 @@ readRuntimeContext?: (input: {
 - **retry**：已提交快照留在历史，比较相同不重复；压缩删除或写库失败才会再写。
 - **防抖/合并**：每次模型请求前读取，不在用户输入时写，不用定时器。
 
-## 传输链路（原型 A1）
+## 传输链路（多 provider 扩展 API）
 
 CLI core → Host 反向请求 → 扩展宿主插件取值：
 
@@ -109,20 +109,24 @@ AgentRuntime.readRuntimeContext
   → ZCodeAgentService client.onRequest 分支
   → options.resolveRuntimeContext({ sessionId })
   → IExtensionsService.readRuntimeContext({ sessionId })
-  → Window Host 调用扩展命令（全局 id：<pluginId>/runtime-context）
-  → 扩展进程 main.mjs 调本机 QQ 桥读取当前 sections
+  → Window Host → 扩展进程 extension-host 频道 readRuntimeContext
+  → 扩展进程按声明顺序激活并求值所有 runtimeContextProviders
+  → 小谱 provider 调本机 QQ 桥读取当前 sections
   → { sections: RuntimeContextSection[] | null }
 ```
 
 - 新协议方法参数/结果 schema 加在 `shared/src/zcode-protocol/index.ts`，与 `session/readReplyLanguage` 同型：`{ sessionId }` → `{ sections: RuntimeContextSection[] | null }`。
-- CLI 侧读取超时约 2,000ms；Host/扩展 provider 内部超时应更短。读取失败原样 reject，由 core 跳过本次公告。
-- Host 侧 `resolveRuntimeContext` 只在桌面本机注入；远程/Web 未注入时回 `{ sections: null }`。插件未激活、未声明命令或执行失败时返回 `{ sections: null }`，不当作清空。
+- CLI 侧读取超时 3,500ms；Window Host 到扩展进程等待上限 2,800ms；扩展进程每个 provider 独立超时 1,500ms。读取失败原样 reject，由 core 跳过本次公告。
+- Host 侧 `resolveRuntimeContext` 只在桌面本机注入；远程/Web 未注入时回 `{ sections: null }`。没有任何已声明 provider、或本次所有 provider 都失败/超时/返回非法结果时返回 `{ sections: null }`，不当作清空。
 - Window Host 返回的 sections 必须经共享 schema 校验（name 1–128 字符且唯一；text 非空，单段与总长度有上限）。不合法结果视为读取失败（`null`），不写任何东西。
 
-### 原型与后续
+### 通用 provider 注册
 
-- **A1（先打通）**：复用小谱扩展的命令 `runtime-context`（`ctx.commands.register`），Host 用现有 `executeCommand` 调用并通过新增的 `IExtensionsService.readRuntimeContext` 返回 JSON。命令会在扩展声明中可见，属私有集成可接受。
-- **A2（如后续产品化）**：在 extension-host 频道加专用 `readRuntimeContext` 与清单声明，避免可见命令并支持多 provider/授权；协议结果不变，core 不改。
+- 插件清单 `extension.runtimeContextProviders: [{ id, title? }]` 声明 provider；id 本地唯一。
+- 扩展代码在 `activate(ctx)` 中调用 `ctx.runtimeContext.register(id, provider)`；provider 接收 `{ sessionId }`，返回 `{ sections: RuntimeContextProviderSection[] | null }` 或 Promise。未声明的 id 抛 `not-declared`，停用时自动注销。
+- 扩展宿主进程在专用 `extension-host` 频道提供 `readRuntimeContext({ sessionId })`；Window Host 调用它，不再借用可见命令。扩展 API 版本升至 1.5.0。
+- 多个 provider 并行求值，按扩展注册顺序汇总 sections；单个 provider 的失败/超时/非法返回值跳过，其他 provider 不受影响。重复 section name 的 provider 结果整份跳过；全部 provider 都没有给出数组结果时返回 null。
+- 小谱 provider id 为 `aurabot`；真实 QQ 桥是 provider 的后端，不是核心状态的持有者。
 
 ## 测试要求
 

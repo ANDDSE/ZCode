@@ -23,3 +23,4 @@ export * from "#src/extension-host/context.js";
 export * from "#src/extension-host/logs.js";
 export * from "#src/extension-host/control.js";
 export * from "#src/extension-host/channels.js";
+export * from "#src/extension-host/runtimeContext.js";

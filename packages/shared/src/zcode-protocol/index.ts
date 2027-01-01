@@ -2184,7 +2184,7 @@ export const zcodeSessionReadReplyLanguageResultSchema = z
 
 // 原生运行时上下文：CLI 每个模型请求前向 Host 读取 provider 当前 sections。
 // sections:null = Host/扩展不支持或暂时无 provider（跳过本次，不等于清空）；[] = 明确无上下文。
-export const ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS = 2_000;
+export const ZCODE_RUNTIME_CONTEXT_REQUEST_TIMEOUT_MS = 3_500;
 export const RUNTIME_CONTEXT_SECTION_NAME_MAX_LENGTH = 128;
 export const RUNTIME_CONTEXT_SECTION_TEXT_MAX_LENGTH = 32_000;
 export const RUNTIME_CONTEXT_SECTIONS_MAX_COUNT = 64;

@@ -207,6 +207,9 @@ Window Host ──静态表───► Renderer    插槽条目、命令、视�
     "engines": { "zcode": "^1.0.0" },
     "main": "./dist/extension.js",
     "activationEvents": ["onAvailable"],
+    "runtimeContextProviders": [
+      { "id": "context-inspector", "title": "Context inspector provider" }
+    ],
     "contributes": {
       "commands": [
         {
@@ -360,6 +363,7 @@ interface WorkbenchSession {
 - P1 没有写会话的能力。`ctx.sessions` 留给 P3 的会话读写（§14）。
 - 命令收到的参数是 `CommandCall = { scope: ResolvedScope; args? }`。`composer.status` 点击时作用域为当前会话（草稿为预热会话），没有会话时为工作区，没有 `args`，返回值被忽略。`composer.mention` 的查询带 `args = { query }`，命令返回候选项（§16.6）。
 - `ctx.views.open` 是能力 `views.open` 的本地包装：先在扩展进程内校验视图 id 已声明（否则抛 `not-declared`），再经能力网关调用。能力表用 `LOCALLY_WRAPPED_CAPABILITIES` 标出这类能力，`ctx` 的通用生成跳过它们。
+- `ctx.runtimeContext.register(id, provider)`（扩展 API 1.5.0）：id 必须在清单 `extension.runtimeContextProviders` 中声明，否则抛 `not-declared`；`provider({ sessionId })` 返回 `{ sections: [{ name, text }] | null }`（可异步）。扩展停用时自动注销；扩展进程并行求值所有声明 provider 并按注册顺序汇总 sections，单个 provider 超时、失败、返回非法或重复 section name 只跳过它，没有任何数组结果时给 Host 返回 `sections: null`（跳过本次，不清空）。详见 [ZCode CLI 运行时上下文设计](<D:\ZCode-工作区\ZCode-client\apps\zcode-cli\docs\design\v2\runtime-context.md>)。
 
 错误统一是 `ExtensionError`，带稳定的 `code`。不依赖错误文本做判断：
 

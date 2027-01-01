@@ -13,6 +13,7 @@ import {
   type ExtensionCapabilityTable,
   type ExtensionContext,
   type LocallyWrappedCapabilityId,
+  type RuntimeContextProvider,
   type ScopeInput,
   type SlotItemPatch,
   type SlotScopeKey,
@@ -37,6 +38,8 @@ export interface ExtensionContextBackend {
   isViewDeclared(id: string): boolean;
   /** 返回注销函数。 */
   registerCommand(id: string, run: (call: CommandCall) => unknown): () => void;
+  isRuntimeContextProviderDeclared(id: string): boolean;
+  registerRuntimeContextProvider(id: string, provider: RuntimeContextProvider): () => void;
   /** 返回注销函数。 */
   registerView(id: string, view: ViewDefinition | ViewServerFactory): () => void;
   updateSlot(itemId: string, patch: SlotItemPatch, scopeKey: SlotScopeKey): void;
@@ -160,6 +163,24 @@ export function createExtensionContext(
           throw new ExtensionError("invalid-input", "commands.register expects a function");
         }
         return own(backend.registerCommand(id, run));
+      },
+    },
+    runtimeContext: {
+      register(id: string, provider: RuntimeContextProvider): Disposable {
+        assertLive("runtimeContext.register");
+        if (!backend.isRuntimeContextProviderDeclared(id)) {
+          throw new ExtensionError(
+            "not-declared",
+            `runtime context provider is not declared in the manifest: ${id}`,
+          );
+        }
+        if (typeof provider !== "function") {
+          throw new ExtensionError(
+            "invalid-input",
+            "runtimeContext.register expects a function",
+          );
+        }
+        return own(backend.registerRuntimeContextProvider(id, provider));
       },
     },
     slots: {
